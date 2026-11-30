@@ -185,3 +185,67 @@ A pilha é implementada por composição: `struct pilha { t_lse *lista; }` fica 
 - Invariantes: não se aplica (a pilha deixa de existir).
 - Complexidade: O(n), com n cargas armazenadas, sem contar o custo do callback.
 - Delegação: `lse_destruir`.
+
+## M07 — Contratos do Player (histórico e navegação)
+
+O `player` é implementado por composição: `struct player { t_musica *atual; t_pilha *historico; t_pilha *avanco; }` fica privada em `src/player.c`, e só a interface pública de `pilha.h` é usada. As músicas pertencem ao chamador (a biblioteca, nos testes) e o `player` só guarda referências.
+
+### Invariantes do Player
+- Todo `player` devolvido por `player_criar` tem `historico != NULL` e `avanco != NULL`, duas pilhas independentes usadas só por ele.
+- `atual == NULL` se, e somente se, nenhuma música foi reproduzida; nesse caso as duas pilhas estão vazias.
+- As pilhas nunca contêm `NULL`.
+- O `player` nunca libera músicas.
+
+### `t_player *player_criar(void)`
+- Pré-condições: nenhuma.
+- Pós-condições: em sucesso, controlador sem música atual e com duas pilhas vazias.
+- Retorno: ponteiro para o `player`; `NULL` em falha.
+- Falha parcial: se o `malloc` do `t_player` falhar, nada foi alocado. Se a criação do histórico falhar, o `t_player` é liberado. Se a do avanço falhar, o histórico é destruído e o `t_player` é liberado. Em qualquer falha, nada fica alocado.
+- Memória: aloca o `t_player` e as duas pilhas. Quem chama deve liberar tudo com `player_destruir`.
+- Complexidade: O(1).
+- Testes: T30, T31.
+
+### `int player_reproduzir(t_player *p, t_musica *m)`
+- Pré-condições: `p` criado por `player_criar`, ou `NULL`; `m` apontando para uma música válida, ou `NULL`.
+- Pós-condições: em sucesso, `m` passa a ser a música atual; se havia música atual diferente de `m`, ela foi empilhada no histórico; o avanço foi esvaziado. Se `m` é a mesma referência da atual, nada muda (inclusive o avanço é preservado). Em falha, o estado não muda.
+- Retorno: `1` em sucesso; `0` se `p == NULL`, `m == NULL` ou se empilhar a música atual no histórico falhar.
+- Comparação: a "mesma música" é a **mesma referência** (o mesmo endereço), não o mesmo `id`.
+- Ordem: a música atual é empilhada **antes** de qualquer alteração; assim, se a alocação falhar, nem `atual` nem o avanço mudam. A primeira reprodução não empilha `NULL`.
+- Memória: não copia nem libera músicas; o esvaziamento do avanço só libera nós das pilhas.
+- Complexidade: O(k), com k o tamanho do avanço; O(1) sem ramificação.
+- Testes: T30, T32.
+
+### `int player_anterior(t_player *p)`
+- Pré-condições: `p` criado por `player_criar`, ou `NULL`.
+- Pós-condições: em sucesso, a música atual vai para o topo do avanço e o topo do histórico passa a ser a música atual. Se o histórico estiver vazio, nada muda.
+- Retorno: `1` em sucesso; `0` com `p == NULL`, histórico vazio ou falha ao empilhar no avanço.
+- Ordem: consulta o topo do histórico antes de remover, empilha a atual no avanço e só depois desempilha o histórico; em falha, o estado anterior fica intacto.
+- Complexidade: O(1).
+- Testes: T30, T33.
+
+### `int player_avancar(t_player *p)`
+- Pré-condições: `p` criado por `player_criar`, ou `NULL`.
+- Pós-condições: operação simétrica de `player_anterior`: a música atual vai para o histórico e o topo do avanço passa a ser a atual. Se o avanço estiver vazio, nada muda.
+- Retorno: `1` em sucesso; `0` com `p == NULL`, avanço vazio ou falha ao empilhar no histórico.
+- Ordem e complexidade: as mesmas de `player_anterior` (O(1)).
+- Testes: T30, T33.
+
+### `t_musica *player_atual(const t_player *p)`
+- Pré-condições: `p` criado por `player_criar`, ou `NULL`.
+- Pós-condições: o controlador não é alterado.
+- Retorno: a referência da música atual; `NULL` se nenhuma música foi reproduzida ou se `p == NULL`.
+- Complexidade: O(1).
+- Testes: T30.
+
+### `void player_destruir(t_player *p)`
+- Pré-condições: `p` criado por `player_criar`, ou `NULL`.
+- Pós-condições: as duas pilhas e o controlador são liberados. As músicas **nunca** são liberadas.
+- `p == NULL`: operação sem efeito.
+- Memória: chama `pilha_destruir(..., NULL)` nas duas pilhas; o callback `NULL` deixa as cargas intactas, pois as músicas pertencem à biblioteca (ou ao chamador).
+- Complexidade: O(h + k), com h e k os tamanhos do histórico e do avanço, sem tocar nas músicas.
+- Testes: T30, T31.
+
+### Observações
+- **Referências pendentes:** o `player` não avisa se uma música for liberada por outro módulo. Enquanto a exclusão segura (remover a música das pilhas antes de liberá-la) não existir, o chamador não deve liberar músicas ainda referenciadas pelo controlador.
+- **Sem `NULL` nas pilhas:** como `NULL` é ambíguo com o retorno de pilha vazia na M06, o `player` rejeita `m == NULL` e não empilha a música atual quando ela é `NULL`.
+- **Falhas de alocação:** o kit não as simula; elas foram simuladas por `tests/test_player_falha.c`, com uma pilha falsa com falhas programáveis (T31 a T33). A falha do primeiro `malloc` (o do `t_player`) não é simulada.
