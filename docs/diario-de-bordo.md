@@ -123,3 +123,33 @@ s
   - **Por que destruir o histórico não deve liberar as músicas?** As músicas pertencem à biblioteca; o histórico só guarda referências. Liberá-las deixaria a biblioteca com ponteiros inválidos (uso após `free` ou liberação dupla).
   - **Composição × duplicação?** Na composição a pilha usa a LSE já testada pela interface pública; duplicar seria reescrever o encadeamento dentro da pilha, com mais código para manter e testar.
 - Próxima ação: M07 (histórico e navegação com duas pilhas), em 27/11. A M06 está concluída: checklist marcado, README atualizado e commit final feito.
+
+## Missão M07 — 27/11 a 30/11
+- Integrantes e papéis: João Guilherme Martins (Tester), Romário Andrade (Desenvolvedor)
+- Objetivo: implementar o histórico e a navegação entre músicas (reproduzir, anterior, avançar) com duas instâncias independentes do TAD Pilha da M06, sem violar o encapsulamento e sem liberar músicas.
+- O que implementamos: `include/player.h` e `src/player.c` (Romário): `player_criar`, `player_reproduzir`, `player_anterior`, `player_avancar`, `player_atual` e `player_destruir`, com a representação privada `struct player { t_musica *atual; t_pilha *historico; t_pilha *avanco; }`. O teste próprio `tests/test_player_falha.c` (João) simula falhas de alocação com uma pilha falsa. O kit foi instalado sem sobrescrever nada, e os testes do professor (`missoes/M07/test_m07.c`) ficaram sem alteração.
+- Decisão técnica e justificativa:
+  - **Composição:** o `player` usa só a interface pública de `pilha.h`. Não acessa nós, listas nem campos da pilha.
+  - **Referências, não cópias:** as pilhas guardam ponteiros para músicas que pertencem à biblioteca (ou ao chamador). `player_destruir` chama `pilha_destruir(..., NULL)` e nunca libera músicas.
+  - **"Mesma música" é a mesma referência** (o mesmo endereço), não o mesmo `id`. Reproduzir a música que já é a atual é sucesso sem alteração e preserva o avanço.
+  - **Ordem das operações em `anterior` e `avançar`:** consultar o topo da origem, empilhar a música atual no destino (única etapa que pode falhar) e só então desempilhar a origem. Assim, uma falha de alocação deixa o estado intacto e nenhuma música se perde.
+  - **`reproduzir`:** empilha a atual no histórico antes de alterar qualquer coisa; só depois seleciona a nova música e esvazia o avanço.
+  - **Sem `NULL` nas pilhas:** a primeira reprodução não empilha a atual (`NULL`) e `player_reproduzir` rejeita música `NULL`.
+  - **Teste de falhas com pilha falsa:** o kit não simula falhas de alocação, então o teste próprio define uma pilha falsa (vetor simples, com falha programável) e é compilado só com `src/player.c`, sem `src/pilha.c` nem `src/lse.c`.
+  - Complexidade: `anterior`, `avançar`, `atual` e `criar` em O(1); `reproduzir` em O(k), com k o tamanho do avanço; `destruir` em O(h + k).
+- Problema encontrado e solução:
+  - Com o kit da M07 instalado e antes de existir `src/player.c`, `make test_missoes` terminava com `No rule to make target 'src/player.c'`. Era esperado (o enunciado avisa que o teste não compila antes dos novos módulos), e a regressão foi executada missão por missão até o `player.c` ficar pronto.
+  - O `Makefile.incremental` da M07 repete as opções de compilação (`-std=c11 -Wall ...` aparece duas vezes na linha do `gcc`). Não afeta o resultado e não foi alterado, porque os arquivos do professor não são modificados.
+  - A falha do primeiro `malloc` de `player_criar` (o do próprio `t_player`) não foi simulada; exigiria substituir o `malloc`. No código, essa falha devolve `NULL` antes de qualquer outra alocação.
+- Evidências de testes:
+  - `make test_m07` → `M07: todos os testes passaram.` (código 0).
+  - `make test_missoes` roda M02 a M07 e todas passam (código 0).
+  - `tests/test_player_falha.c` → `test_player_falha: OK` (código 0).
+  - Com `-fsanitize=address,undefined`, `test_m07.c` e `test_player_falha.c` passam sem nenhum erro de memória. Detalhes no relatório de testes (T30 a T33).
+- Reflexão (questões do enunciado):
+  - **Por que anterior e avançar custam O(1)?** Cada um só consulta o topo de uma pilha, empilha na outra e desempilha a primeira. Como as pilhas operam no início da lista, nenhuma dessas operações percorre elementos.
+  - **Por que selecionar outra música pode custar O(k)?** Ao reproduzir uma música nova, o avanço precisa ser esvaziado, e a pilha só permite desempilhar um elemento por vez: são k desempilhamentos, com k o tamanho do avanço. Sem ramificação (avanço vazio), o custo é O(1).
+  - **Como impedir referências pendentes se a biblioteca excluir uma música?** Antes de liberar a música, é preciso retirar todas as referências a ela do histórico, do avanço e da música atual. Como a pilha só dá acesso ao topo, isso exigiria percorrer as pilhas (por exemplo, desempilhando para uma pilha auxiliar e devolvendo só o que não for a música excluída), custando O(n). Outras saídas seriam a biblioteca marcar a música como removida em vez de liberá-la enquanto houver referências, ou guardar `id` em vez de ponteiros. A decisão fica para a missão em que a exclusão segura for pedida.
+  - **A mesma música pode aparecer em posições diferentes do histórico?** Sim. O `player` só compara a música nova com a atual, então reproduzir A, B, A, C deixa `A, B, A` no histórico: a mesma referência em duas posições.
+- Próxima ação: M08 (fila), assim que o professor liberar o pacote. Antes disso, marcar o `CHECKLIST.md` da M07, atualizar o `README.md` e fazer o commit final da missão.
+
