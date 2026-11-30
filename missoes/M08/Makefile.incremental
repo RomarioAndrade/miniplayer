@@ -1,0 +1,9 @@
+M08_CC := $(CC)
+M08_CFLAGS := -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude
+TESTES_MISSOES += test_m08
+.PHONY: test_m08
+build/test_m08_incremental: missoes/M08/test_m08.c src/fila.c src/lse.c include/fila.h include/lse.h
+	@mkdir -p build
+	$(M08_CC) $(M08_CFLAGS) missoes/M08/test_m08.c src/fila.c src/lse.c -o $@
+test_m08: build/test_m08_incremental
+	./build/test_m08_incremental
