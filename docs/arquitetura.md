@@ -322,3 +322,69 @@ depois de A, B, C:       depois de desempilhar:     depois de empilhar D:
 | `pilha_topo` | nenhum (só lê `inicio`) | O(1) |
 
 Esse desenho é o mesmo cenário do teste `teste_cenario_enunciado` (T28), que confere cada um desses passos.
+
+## M07 — Histórico e navegação (player)
+
+O `player` controla a navegação entre músicas com **duas pilhas independentes** da M06: o `historico` (músicas já tocadas) e o `avanco` (músicas que podem ser retomadas com "avançar"). A representação é privada em `src/player.c`; `include/player.h` expõe só `typedef struct player t_player`.
+
+### Relação de composição
+```
+t_player (malloc em player_criar)
+   ├── atual      -> t_musica *   (referência, pertence ao chamador/biblioteca)
+   ├── historico  -> t_pilha      (pilha_criar)
+   └── avanco     -> t_pilha      (pilha_criar)
+                       └── t_lse -> nós t_elem -> referências a t_musica
+```
+O `player.c` usa apenas a interface pública de `pilha.h`: não acessa `t_elem`, nem `t_lse`, nem os campos da pilha. Nenhuma música é copiada: as pilhas guardam **ponteiros** para músicas que pertencem a outro módulo (a biblioteca, ou o chamador nos testes).
+
+### Exemplo de execução, passo a passo
+As pilhas são mostradas da base para o topo (o topo é o último elemento).
+```
+ação              histórico   atual   avanço
+criar             —           —       —
+reproduzir A      —           A       —
+reproduzir B      A           B       —
+reproduzir C      A,B         C       —
+anterior          A           B       C
+anterior          —           A       C,B
+avançar           A           B       C
+reproduzir D      A,B         D       —       (o avanço é esvaziado)
+```
+- **Reproduzir** empilha a música atual no histórico, seleciona a nova e esvazia o avanço (a ramificação descarta o "futuro"). A primeira reprodução não empilha `NULL`.
+- **Anterior** passa a atual para o avanço e recupera o topo do histórico.
+- **Avançar** faz o inverso: passa a atual para o histórico e recupera o topo do avanço.
+- Reproduzir **a mesma referência** que já é a atual é sucesso sem alteração, e preserva o avanço.
+
+### Ordem das operações em `anterior` e `avançar`
+1. **Consultar** o topo da origem com `pilha_topo`, sem removê-lo. Se estiver vazia, devolve `0` sem alterar nada.
+2. **Empilhar** a música atual na pilha de destino com `pilha_empilhar`. É a única etapa que aloca memória e, portanto, a única que pode falhar. Se falhar, devolve `0` e o estado continua intacto.
+3. Só então **desempilhar** a origem com `pilha_desempilhar` e atribuir `atual`. Essas duas etapas não alocam e não falham.
+
+Se a ordem fosse "remover da origem e depois empilhar no destino", uma falha de alocação no segundo passo faria a música ser perdida (já saiu da origem e não entrou no destino). Consultar antes e efetivar depois evita isso.
+
+### Análise de falhas de alocação
+| Operação | Onde pode falhar | Estado depois da falha |
+|---|---|---|
+| `player_criar` | `malloc` do `t_player`; `pilha_criar` do histórico; `pilha_criar` do avanço | Devolve `NULL`. Cada falha libera o que já tinha sido criado (se o avanço falha, o histórico é destruído e o `t_player` liberado). |
+| `player_reproduzir` | `pilha_empilhar` da música atual no histórico | Devolve `0` antes de alterar `atual` e antes de esvaziar o avanço. |
+| `player_anterior` | `pilha_empilhar` da atual no avanço | Devolve `0`; o histórico e a música atual ficam intactos (o topo só foi consultado). |
+| `player_avancar` | `pilha_empilhar` da atual no histórico | Devolve `0`; o avanço e a música atual ficam intactos. |
+
+As falhas de `pilha_criar` e de `pilha_empilhar` são simuladas por `tests/test_player_falha.c`, que usa uma pilha falsa com falhas programáveis. A falha do primeiro `malloc` (o do próprio `t_player`) não é simulada; no código, ela devolve `NULL` antes de qualquer outra alocação.
+
+### Propriedade das músicas
+O `player` nunca libera músicas: `player_destruir` chama `pilha_destruir(..., NULL)` nas duas pilhas, e o callback `NULL` deixa as cargas intactas. O `player` também não armazena `NULL` nas pilhas: a primeira reprodução não empilha a música atual (que é `NULL`) e `player_reproduzir` rejeita música `NULL`.
+
+A exclusão segura de uma música (retirá-la das pilhas antes de liberá-la) fica para uma missão posterior. Enquanto isso, o chamador não deve excluir músicas que ainda estejam referenciadas pelo controlador.
+
+### Invariantes
+- `atual == NULL` se, e somente se, nenhuma música foi reproduzida; nesse caso as duas pilhas estão vazias.
+- As pilhas nunca contêm `NULL`.
+- A mesma música pode aparecer em mais de uma posição do histórico (por exemplo, reproduzir A, B, A, C deixa `A,B,A` no histórico), porque só se compara a nova música com a atual.
+- Uma música pode estar ao mesmo tempo como `atual` e dentro de uma das pilhas.
+
+### Complexidade
+- `player_criar` e `player_atual`: O(1).
+- `player_anterior` e `player_avancar`: O(1), porque só consultam, empilham e desempilham o topo (todas O(1) na pilha, que delega para o início da lista).
+- `player_reproduzir`: O(k), com k o tamanho do avanço, porque esvazia o avanço desempilhando um a um (o empilhar no histórico é O(1)). Sem ramificação (avanço vazio), custa O(1).
+- `player_destruir`: O(h + k), com h o tamanho do histórico e k o do avanço, pois `pilha_destruir` percorre os nós; o custo do callback não conta, e as músicas não são tocadas.
