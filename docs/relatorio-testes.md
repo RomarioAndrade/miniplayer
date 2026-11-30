@@ -358,3 +358,92 @@ Nenhum vazamento nem acesso inválido foi reportado. O valgrind não está insta
 - Faltava `#include <stdlib.h>`, e a compilação falhava com `implicit declaration of function 'malloc'`.
 - Na falha parcial de `pilha_criar`, o código fazia `free` de um ponteiro `NULL` e a lista criada antes vazava; passou a usar `lse_destruir(lista, NULL)`.
 - `pilha_topo` devolvia o ponteiro da lista em vez da carga; passou a usar `lse_primeiro(p->lista)`.
+
+## M07 — Histórico e navegação (player)
+| ID | Missão | Função/contrato | Entrada/cenário | Resultado esperado | Resultado obtido | Status |
+|---|---|---|---|---|---|---|
+| T30 | M07 | todas | `test_m07.c` (kit): `navegacao` (exemplo do enunciado com ramificação, limites do histórico e do avanço, reproduzir a mesma música), `independentes` (dois players) e `invalidos` (controlador `NULL`, música `NULL`) | conforme os contratos do enunciado; músicas não são liberadas pelo player | antes falhava na compilação (sem `src/player.c`); depois, igual ao esperado | aprovado |
+| T31 | M07 | player_criar, player_destruir | `falha_ao_criar` (`tests/test_player_falha.c`): falha na 1ª e na 2ª pilha de `player_criar`, e criação e destruição normais | devolve `NULL` e nada fica alocado (criadas = destruídas); em sucesso, as duas pilhas são destruídas | igual ao esperado | aprovado |
+| T32 | M07 | player_reproduzir | `falha_ao_reproduzir`: `pilha_empilhar` falha ao reproduzir uma música nova | devolve `0`; a música atual e o avanço continuam intactos | igual ao esperado | aprovado |
+| T33 | M07 | player_anterior, player_avancar | `falha_ao_navegar`: `pilha_empilhar` falha em `anterior` e em `avançar` | devolve `0`; o estado continua intacto e a navegação funciona depois | igual ao esperado | aprovado |
+
+### Antes da implementação
+Com o kit instalado e sem `src/player.c`, o teste da M07 não compilava (o enunciado avisa que isso é esperado):
+```
+$ make test_m07
+make: *** No rule to make target 'src/player.c', needed by 'build/test_m07_incremental'.  Stop.
+```
+Também por isso `make test_missoes` terminava com erro nesse período; a regressão foi executada missão por missão.
+
+### Depois da implementação (30/11)
+```
+$ make test_m07
+gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude missoes/M07/test_m07.c src/player.c src/pilha.c src/lse.c  -o build/test_m07_incremental
+./build/test_m07_incremental
+M07: todos os testes passaram.
+```
+Compilou sem avisos. As opções do `gcc` aparecem repetidas porque o `Makefile.incremental` do professor soma as flags dele às do Makefile principal; não afeta o resultado.
+
+### Regressão (M02 a M07)
+```
+$ make test_m02; make test_m03; make test_m04; make test_m05; make test_m06; make test_m07; echo "codigo: $?"
+./build/m02_incremental
+M02: teste de contrato passou.
+./build/test_m03_incremental
+M03: todos os testes passaram.
+./build/test_m04_incremental
+M04: todos os testes passaram.
+./build/test_m05_incremental
+M05: todos os testes passaram.
+./build/test_m06_incremental
+M06: todos os testes passaram.
+./build/test_m07_incremental
+M07: todos os testes passaram.
+codigo: 0
+$ make test_missoes; echo "codigo: $?"
+(...) M02 a M07 passam
+codigo: 0
+```
+Com o `src/player.c` pronto, `make test_missoes` voltou a terminar sem erro. As missões anteriores continuam aprovadas, sem regressão.
+
+### Teste próprio de falhas de alocação
+O kit não simula falhas de alocação, então `tests/test_player_falha.c` troca a pilha real por uma pilha falsa (vetor simples) com falhas programáveis e é compilado só com `src/player.c`:
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude tests/test_player_falha.c src/player.c -o build/test_player_falha
+$ ./build/test_player_falha; echo "codigo: $?"
+test_player_falha: OK
+codigo: 0
+```
+
+### Memória (M07)
+- Compilador: gcc 15.2.0 (Ubuntu, via WSL). Ferramenta: AddressSanitizer e UBSan (o ASan inclui o detector de vazamentos, LeakSanitizer).
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined missoes/M07/test_m07.c src/player.c src/pilha.c src/lse.c -o build/test_m07_asan
+$ ./build/test_m07_asan; echo "codigo: $?"
+M07: todos os testes passaram.
+codigo: 0
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined tests/test_player_falha.c src/player.c -o build/test_player_falha_asan
+$ ./build/test_player_falha_asan; echo "codigo: $?"
+test_player_falha: OK
+codigo: 0
+```
+Nenhum vazamento nem acesso inválido foi reportado. O valgrind não está instalado neste ambiente.
+- O player nunca libera músicas: nos testes as músicas são variáveis automáticas, e `player_destruir` usa o callback `NULL` nas duas pilhas. O teste `navegacao` confere que os campos das músicas continuam intactos depois de destruir o player.
+
+### Casos-limite cobertos
+- Histórico e avanço vazios: `anterior` e `avançar` devolvem `0` sem alterar nada (T30).
+- Primeira reprodução: não empilha `NULL`, e `anterior` logo depois devolve `0` (T30).
+- Reproduzir a mesma música que já é a atual: sucesso sem alteração, preservando o avanço (T30).
+- Ramificação: reproduzir uma música nova esvazia o avanço (T30).
+- Dois players independentes (T30).
+- Controlador `NULL` e música `NULL`: `0` ou `NULL`, sem alterar o estado (T30).
+- Falhas de alocação na criação, em `reproduzir`, em `anterior` e em `avançar` (T31 a T33).
+
+### O que ainda não foi testado
+- Falha do primeiro `malloc` de `player_criar` (o do próprio `t_player`): não simulada, pois exigiria substituir o `malloc`. No código, a função devolve `NULL` antes de qualquer outra alocação.
+- Exclusão segura de uma música referenciada pelo player: não existe ainda; fica para uma missão posterior (ver contratos).
+- Históricos muito longos (desempenho): não medido; a análise de O(1) e O(k) vem do código.
+
+### Problemas encontrados
+- Antes de existir `src/player.c`, `make test_missoes` terminava com erro; era esperado e foi resolvido com a implementação do módulo.
+- As opções de compilação do `Makefile.incremental` do professor aparecem duplicadas na linha do `gcc`; não afeta o resultado e o arquivo não foi alterado.
