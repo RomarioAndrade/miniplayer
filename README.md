@@ -22,14 +22,15 @@ Projeto integrador progressivo, em duplas, em C. Reprodução **simulada**.
 ## Como documentar
 Preencher `docs/arquitetura.md`, `docs/contratos.md`, `docs/diario-de-bordo.md` e `docs/relatorio-testes.md` a cada missão. Ver `GUIA_ESTUDANTE.md`.
 
-## Estado atual (M06)
-- Missões concluídas: M01 (música), M02 (lista vazia), M03 (inserção no início e percurso), M04 (inserção no fim, busca e remoção) e M05 (inserção ordenada genérica) da lista simplesmente encadeada (`src/lse.c`); M06 (pilha LIFO por composição sobre a LSE, `src/pilha.c`).
+## Estado atual (M07)
+- Missões concluídas: M01 (música), M02 (lista vazia), M03 (inserção no início e percurso), M04 (inserção no fim, busca e remoção) e M05 (inserção ordenada genérica) da lista simplesmente encadeada (`src/lse.c`); M06 (pilha LIFO por composição sobre a LSE, `src/pilha.c`); M07 (histórico e navegação entre músicas com duas pilhas, `src/player.c`).
 - Ainda como stub: fila (M08).
 
 ## Como executar os testes das missões
 Na raiz do projeto:
-- `make test_m02` … `make test_m06`: testes de cada missão.
-- `make test_missoes`: testes de todas as missões (regressão); passam M02 a M06.
+- `make test_m02` … `make test_m07`: testes de cada missão.
+- `make test_missoes`: testes de todas as missões (regressão); passam M02 a M07.
 - `make test`: inclui o teste próprio da pilha (`tests/test_pilha.c`).
-- Também funciona sem o Makefile principal: `make -f missoes/M06/Makefile.incremental test_m06`.
+- Teste próprio do player (falhas de alocação, com pilha falsa): `gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude tests/test_player_falha.c src/player.c -o build/test_player_falha && ./build/test_player_falha`
+- Também funciona sem o Makefile principal: `make -f missoes/M07/Makefile.incremental test_m07`.
 - Para detectar erros de memória: compile com `-fsanitize=address,undefined`.
