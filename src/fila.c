@@ -1,6 +1,7 @@
 #include "fila.h"
 #include "lse.h"
 #include <stddef.h>
+#include <stdlib.h>
 
 struct fila
 {
@@ -15,7 +16,10 @@ t_fila *fila_criar(void) {
         return NULL;
     }
     f->lista = lse_criar();
+
+    //falhou a criação da lista, libera a fila e retorna NULL
     if (f->lista == NULL) {
+        free(f);
         return NULL;
     }
     return f;
@@ -26,6 +30,7 @@ int fila_enfileirar(t_fila *f, void *c)
         return 0;
     }
 
+    //falha ao inserir no fim da lista, retorna 0
     if(lse_inserir_fim(f->lista, c) == 0){
         return 0;
     }
@@ -36,7 +41,7 @@ void *fila_desenfileirar(t_fila *f)
     if (f == NULL) {
         return NULL;
     }
-    
+    //retorna NULL se a lista estiver vazia
     return lse_remover_inicio(f->lista);
     
 }
