@@ -249,3 +249,72 @@ O `player` é implementado por composição: `struct player { t_musica *atual; t
 - **Referências pendentes:** o `player` não avisa se uma música for liberada por outro módulo. Enquanto a exclusão segura (remover a música das pilhas antes de liberá-la) não existir, o chamador não deve liberar músicas ainda referenciadas pelo controlador.
 - **Sem `NULL` nas pilhas:** como `NULL` é ambíguo com o retorno de pilha vazia na M06, o `player` rejeita `m == NULL` e não empilha a música atual quando ela é `NULL`.
 - **Falhas de alocação:** o kit não as simula; elas foram simuladas por `tests/test_player_falha.c`, com uma pilha falsa com falhas programáveis (T31 a T33). A falha do primeiro `malloc` (o do `t_player`) não é simulada.
+
+## M08 — Contratos da Fila e atualização da LSE (`fim`)
+
+A fila é implementada por composição: `struct fila { t_lse *lista; }` fica privada em `src/fila.c`, e a fila usa só a interface pública de `lse.h`. Na LSE, a `struct lse` (privada em `src/lse.c`) ganhou o campo `t_elem *fim`; `include/lse.h` e as assinaturas públicas não mudaram.
+
+### Invariante da Fila
+- Toda fila devolvida por `fila_criar` tem `lista != NULL`, e essa lista é usada só por ela. A frente da fila é o primeiro nó da lista e a ordem é a de chegada (FIFO): o que entra por último fica no fim da lista.
+
+### `t_fila *fila_criar(void)`
+- Pré-condições: nenhuma.
+- Pós-condições: em sucesso, fila vazia com uma lista vazia própria (criada por `lse_criar`).
+- Retorno: ponteiro para a fila em sucesso; `NULL` se o `malloc` da fila ou `lse_criar` falharem.
+- Falha parcial: o `malloc` da fila é feito primeiro; se `lse_criar` falhar, a fila já alocada é liberada com `free` antes de devolver `NULL`. Em qualquer falha, nada fica alocado.
+- Memória: a fila aloca o `t_fila` e a LSE aloca a `t_lse`. Quem chama deve liberar as duas com `fila_destruir`.
+- Invariantes: estabelece a invariante da fila e as invariantes da LSE (lista vazia: `inicio == NULL`, `fim == NULL`, `tamanho == 0`).
+- Complexidade: O(1).
+- Delegação: `lse_criar`.
+- Testes: T34.
+
+### `int fila_enfileirar(t_fila *f, void *c)`
+- Pré-condições: `f` criada por `fila_criar`, ou `NULL`; carga não nula é o uso previsto (NULL seria ambíguo com o retorno de fila vazia).
+- Pós-condições: em sucesso, `c` passa a ser a última da fila; a frente não muda (se a fila estava vazia, `c` é a frente). Em falha, a fila não muda.
+- Retorno: `1` em sucesso; `0` com `f == NULL` ou falha de alocação do nó.
+- Memória: a LSE aloca o nó; a carga não é copiada e continua pertencendo a quem a enfileirou.
+- Complexidade: O(1) (antes da otimização da LSE era O(n); ver a arquitetura da M08).
+- Delegação: `lse_inserir_fim`.
+- Testes: T34, T36, T37.
+
+### `void *fila_desenfileirar(t_fila *f)`
+- Pré-condições: `f` criada por `fila_criar`, ou `NULL`.
+- Pós-condições: a frente é removida e o elemento seguinte vira a nova frente; se era o único, a fila fica vazia.
+- Retorno: a carga da frente, **sem liberá-la**; `NULL` com fila vazia ou `f == NULL`.
+- Memória: a LSE libera o nó; liberar a carga é responsabilidade de quem desenfileira (se for o dono).
+- Complexidade: O(1).
+- Delegação: `lse_remover_inicio`.
+- Testes: T34, T35.
+
+### `void *fila_frente(const t_fila *f)`
+- Pré-condições: `f` criada por `fila_criar`, ou `NULL`.
+- Pós-condições: a fila não é alterada; a carga da frente não é removida.
+- Retorno: a carga da frente (a primeira da lista); `NULL` com fila vazia ou `f == NULL`.
+- Memória: não aloca nem libera; a carga continua pertencendo a quem a enfileirou.
+- Complexidade: O(1).
+- Delegação: `lse_primeiro`.
+- Testes: T34.
+
+### `void fila_destruir(t_fila *f, void (*d)(void *))`
+- Pré-condições: `f` criada por `fila_criar`, ou `NULL`. Se `d != NULL`, cada carga que ainda estiver na fila deve ter propriedade exclusiva da fila e saber ser destruída por essa função.
+- Pós-condições: nós, lista e o objeto fila são liberados. As cargas só são liberadas se `d != NULL`.
+- Retorno: nenhum.
+- `f == NULL`: operação sem efeito.
+- Memória: libera a lista com `lse_destruir(f->lista, d)`, repassando o callback sem alterá-lo, e depois libera o `t_fila` com `free`. A lista é destruída antes da fila porque o ponteiro para ela está guardado dentro da fila.
+- Propriedade das cargas: com `d == NULL`, as cargas não são tocadas; cargas já desenfileiradas não são afetadas, pois já saíram da fila.
+- Invariantes: não se aplica (a fila deixa de existir).
+- Complexidade: O(n), com n cargas restantes na fila, sem contar o custo do callback.
+- Delegação: `lse_destruir`.
+- Testes: T35, T39.
+
+### Atualização do contrato da LSE (ponteiro `fim`)
+- Interface: `include/lse.h` e as assinaturas públicas não mudaram; o `fim` é detalhe interno de `src/lse.c`, então pilha, player e testes anteriores seguem sem alteração (T38).
+- Invariantes acrescentadas: lista vazia tem `inicio == NULL`, `fim == NULL` e `tamanho == 0`; lista não vazia tem `fim` alcançável a partir de `inicio` e `fim->prox == NULL`; com um nó, `inicio == fim`; o número de nós alcançáveis é `tamanho`.
+- `lse_inserir_fim`: pré-condições, pós-condições e retorno **inalterados** (`1` em sucesso; `0` com lista `NULL` ou falha de `malloc`, sem alterar a lista). Complexidade: de O(n) para **O(1)**, pois liga direto em `fim` sem percorrer. Testes: T36, T37.
+- `lse_inserir_inicio`, `lse_inserir_ordenado`, `lse_remover_inicio` e `lse_remover`: contratos de retorno **inalterados**; passam a manter o `fim` (lista vazia, inserção ou remoção do último nó) e as complexidades continuam as mesmas (O(1), O(n), O(1) e O(n)). Testes: T36, T38.
+- `lse_criar` passa a iniciar `fim = NULL`; `lse_destruir`, `lse_buscar`, `lse_percorrer`, `lse_primeiro` e `lse_tamanho` não alteram o `fim`.
+
+### Observações
+- A API da fila não tem `fila_vazia` nem `fila_tamanho`: uma fila vazia é reconhecida por `fila_frente(f) == NULL`, o que só é confiável com cargas não nulas (o mesmo cuidado da pilha).
+- A fila e a lista são donas apenas dos nós; as cargas pertencem a quem as enfileirou, exceto quando `fila_destruir` recebe um callback.
+- A integração da fila com o player fica para a M09.
