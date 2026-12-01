@@ -48,13 +48,23 @@ void *fila_desenfileirar(t_fila *f)
     return lse_remover_inicio(f->lista);
 }
 
+/* Devolve a carga da frente sem remove-la; NULL se vazia ou fila NULL. */
 void *fila_frente(const t_fila *f)
 {
-    (void)f;
-    return NULL;
+    if (f == NULL)
+    {
+        return NULL;
+    }
+    return lse_primeiro(f->lista);
 }
+
+/* Libera a lista (e as cargas, se houver callback) e depois a fila. NULL: nao faz nada. */
 void fila_destruir(t_fila *f, void (*d)(void *))
 {
-    (void)f;
-    (void)d;
+    if (f == NULL)
+    {
+        return;
+    }
+    lse_destruir(f->lista, d);
+    free(f);
 }
