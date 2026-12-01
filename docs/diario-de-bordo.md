@@ -153,3 +153,30 @@ s
   - **A mesma música pode aparecer em posições diferentes do histórico?** Sim. O `player` só compara a música nova com a atual, então reproduzir A, B, A, C deixa `A, B, A` no histórico: a mesma referência em duas posições.
 - Próxima ação: M08 (fila), assim que o professor liberar o pacote. Antes disso, marcar o `CHECKLIST.md` da M07, atualizar o `README.md` e fazer o commit final da missão.
 
+## Missão M08 — 30/11 a 01/12
+- Integrantes e papéis: João Guilherme Martins (Tester), Romário Andrade (Desenvolvedor)
+- Objetivo: implementar o TAD Fila (FIFO) por composição sobre a LSE e otimizar a LSE com um ponteiro `fim`, para que enfileirar deixe de percorrer a lista, preservando as invariantes em todas as operações que alteram a lista.
+- O que implementamos: `src/fila.c` com a representação privada `struct fila { t_lse *lista; }`. O Romário fez `fila_criar`, `fila_enfileirar` e `fila_desenfileirar`; o João completou `fila_frente` e `fila_destruir` (combinado com o Romário) e fez os testes de regressão e a documentação. O Romário também acrescentou o campo `t_elem *fim` à `struct lse` em `src/lse.c` e fez todas as operações que alteram a lista mantê-lo. O kit foi instalado sem sobrescrever nada, e o teste do professor (`missoes/M08/test_m08.c`) ficou sem alteração; `include/lse.h` e `include/fila.h` também não mudaram.
+- Decisão técnica e justificativa:
+  - **Composição:** a fila usa só a interface pública da LSE (`lse_inserir_fim`, `lse_remover_inicio`, `lse_primeiro`, `lse_destruir`). Não acessa nós nem campos de `t_lse`.
+  - **Entra no fim, sai pelo início:** na lista simplesmente encadeada só o início tem remoção O(1); remover o último nó exigiria achar o anterior, O(n) mesmo com `fim`. Por isso a fila enfileira no fim e desenfileira no início.
+  - **`fim` privado:** o campo fica dentro de `src/lse.c`, então a pilha, o player e os testes anteriores continuam funcionando sem alteração.
+  - **Criação com falha parcial:** `fila_criar` aloca o `t_fila` e depois a lista; se a lista falhar, libera o `t_fila` antes de devolver `NULL`.
+  - **Destruição:** `fila_destruir` destrói primeiro a lista (repassando o callback) e depois libera o `t_fila`, porque o ponteiro da lista está dentro da fila. `fila_desenfileirar` devolve a carga sem liberá-la.
+  - **Revisão de todas as mutações:** conferimos `criar`, `inserir_inicio`, `inserir_fim`, `inserir_ordenado`, `remover_inicio`, `remover` e `destruir` contra as invariantes do `fim` (tabela no relatório de testes).
+  - Complexidade: `enfileirar` passou de O(n) para O(1); `desenfileirar` e `frente` em O(1); `destruir` em O(n); `inserir_ordenado` e `remover` por chave continuam O(n).
+- Problema encontrado e solução:
+  - A otimização do `fim` foi feita (commit `0d6542c`, de 30/11) antes de o `test_m08` poder passar, então o registro "antes" não foi feito na hora. Reconstruímos o "antes" pelo Git, com a LSE do commit `20f5a66` (24/11, a última sem `fim`), compilada com a fila atual, sem alterar nenhum arquivo do projeto. Os dois estados passam no `test_m08`.
+  - Uma busca no Git pelo texto `t_elem *fim` apontou um commit antigo da M02 (texto parecido); descartamos e achamos o commit certo pelo acesso ao campo `l->fim`.
+  - Com `fila_frente` e `fila_destruir` ainda stubs, o `make test_m08` abortava na asserção de `test_m08.c:26`; ficou resolvido ao implementá-las.
+  - A falha de `malloc` em `fila_criar` e em `lse_inserir_fim` não foi simulada (o kit não injeta falhas); o tratamento foi conferido só por inspeção do código.
+- Evidências de testes:
+  - `make test_m08` → `M08: testes aprovados` (código 0), com a LSE atual e também com a LSE antiga (sem `fim`).
+  - `make test_missoes` roda M02 a M08 e todas passam (código 0).
+  - Com `-fsanitize=address,undefined`, `test_m08.c` passa sem nenhum erro de memória. Detalhes, a justificativa por inspeção e a tabela do `fim` no relatório de testes (T34 a T39).
+- Reflexão:
+  - **Por que enfileirar no fim e desenfileirar no início?** Porque na lista simplesmente encadeada só o início permite remover em O(1). Se a fila enfileirasse no início e desenfileirasse no fim, remover exigiria percorrer a lista até o penúltimo nó, mesmo com o ponteiro `fim`.
+  - **Por que enfileirar custava O(n) e passou a O(1)?** Antes, `lse_inserir_fim` percorria a lista até o último nó (n-1 passos). Com o `fim`, ele liga o novo nó direto em `fim->prox` e atualiza `fim`: um número fixo de operações, que não depende do tamanho da lista.
+  - **O que acontece se uma operação esquecer de atualizar o `fim`?** Remover o último nó sem ajustar o `fim` deixaria um ponteiro para um nó liberado, e o próximo enfileirar escreveria em memória já liberada; inserir em lista vazia sem definir `fim` deixaria `fim == NULL` e o enfileirar seguinte acessaria `NULL->prox`. Por isso revisamos todas as operações que alteram a lista.
+  - **Qual o custo da otimização?** Um ponteiro a mais por lista e a obrigação de manter o `fim` correto em todas as mutações; em troca, a interface pública da LSE não mudou e o enfileirar ficou O(1).
+- Próxima ação: marcar o `CHECKLIST.md` da M08, atualizar o `README.md` e fazer o commit final da missão. Depois, M09 (integração da fila com o player).
