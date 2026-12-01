@@ -13,9 +13,13 @@ typedef struct elem
 struct lse
 {
     t_elem *inicio;
+    t_elem *fim; /* M08: ultimo no; NULL se vazia. Permite inserir no fim em O(1). */
     int tamanho;
-    /* M08 (otimizacao opcional): t_elem *fim; */
 };
+/* Invariantes (M08):
+   - vazia: inicio == NULL, fim == NULL, tamanho == 0;
+   - nao vazia: fim alcancavel a partir de inicio e fim->prox == NULL;
+   - um no: inicio == fim. */
 
 /* M02: criacao, consultas e destruicao implementadas.
    Demais funcoes continuam como stubs ate as proximas missoes. */
@@ -30,6 +34,7 @@ t_lse *lse_criar(void)
     }
     lista->tamanho = 0;
     lista->inicio = NULL;
+    lista->fim = NULL;
     return lista;
 } /* M02 */
 
@@ -68,6 +73,10 @@ int lse_inserir_inicio(t_lse *l, void *c)
     novo->carga = c;        /* guarda a carga dentro do nó */
     novo->prox = l->inicio; /* novo aponta para o antigo primeiro */
     l->inicio = novo;       /* novo vira o primeiro */
+    if (l->fim == NULL)
+    {
+        l->fim = novo; /* lista estava vazia: novo e tambem o ultimo */
+    }
     l->tamanho++;
     return 1;
 
@@ -86,7 +95,7 @@ void lse_percorrer(const t_lse *l, t_lse_visitar cb_visitar)
     }
 } /* M03 */
 
-/* Insere a carga no fim (percorre a cadeia, O(n)). Devolve 1 em sucesso;
+/* Insere a carga no fim ligando direto em 'fim', sem percorrer (O(1)). Devolve 1 em sucesso;
    0 se lista NULL ou malloc falhar (lista nao e alterada). Carga NULL e permitida. */
 int lse_inserir_fim(t_lse *l, void *c)
 {
@@ -106,17 +115,13 @@ int lse_inserir_fim(t_lse *l, void *c)
 
     if (l->inicio == NULL)
     {
-        l->inicio = novo;
+        l->inicio = novo; /* lista vazia: novo e o primeiro e o ultimo */
     }
     else
     {
-        t_elem *atual = l->inicio;
-        while (atual->prox != NULL)
-        {
-            atual = atual->prox;
-        }
-        atual->prox = novo;
+        l->fim->prox = novo; /* liga direto ao ultimo, sem percurso */
     }
+    l->fim = novo;
 
     l->tamanho++;
     return 1;
@@ -131,6 +136,10 @@ void *lse_remover_inicio(t_lse *l)
     t_elem *del_node = l->inicio;
     void *carga = del_node->carga;
     l->inicio = del_node->prox;
+    if (l->inicio == NULL)
+    {
+        l->fim = NULL; /* removeu o unico no: lista vazia */
+    }
     l->tamanho--;
 
     // free(del_node->carga);
@@ -187,6 +196,10 @@ void *lse_remover(t_lse *l, const void *ch, t_comparador cmp)
             {
                 anterior->prox = atual->prox; /* "pula" o no removido */
             }
+            if (atual == l->fim)
+            {
+                l->fim = anterior; /* removeu o ultimo; NULL se era o unico */
+            }
             void *carga = atual->carga;
             free(atual); /* libera so o no, nunca a carga */
             l->tamanho--;
@@ -234,6 +247,10 @@ int lse_inserir_ordenado(t_lse *l, void *c, t_comparador cmp)
     }else{
         novo->prox = atual;
         anterior->prox = novo;
+    }
+    if (novo->prox == NULL)
+    {
+        l->fim = novo; /* inseriu no final (lista vazia, maior valor ou empate no fim) */
     }
     l->tamanho++;
     return 1;
