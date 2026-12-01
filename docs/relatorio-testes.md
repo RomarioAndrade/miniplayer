@@ -447,3 +447,102 @@ Nenhum vazamento nem acesso inválido foi reportado. O valgrind não está insta
 ### Problemas encontrados
 - Antes de existir `src/player.c`, `make test_missoes` terminava com erro; era esperado e foi resolvido com a implementação do módulo.
 - As opções de compilação do `Makefile.incremental` do professor aparecem duplicadas na linha do `gcc`; não afeta o resultado e o arquivo não foi alterado.
+
+## M08 — Fila (FIFO) e otimização da LSE (ponteiro `fim`)
+| ID | Missão | Função/contrato | Entrada/cenário | Resultado esperado | Resultado obtido | Status |
+|---|---|---|---|---|---|---|
+| T34 | M08 | fila_criar, fila_enfileirar, fila_desenfileirar, fila_frente | `fifo` (`test_m08.c`): ordem de saída igual à de entrada; `fila_frente` não remove | FIFO preservada; a frente é devolvida sem remover | antes (com `fila_frente` e `fila_destruir` ainda stubs): o teste abortava em `test_m08.c:26`; depois, igual ao esperado | aprovado |
+| T35 | M08 | fila_desenfileirar, fila_destruir | `propriedade`: a fila não libera as cargas ao desenfileirar; ao destruir, o callback libera as restantes | a fila é dona só dos nós; as cargas restantes são liberadas pelo callback | antes: não chegava a rodar (o teste abortava em `test_m08.c:26`); depois, igual ao esperado | aprovado |
+| T36 | M08 | lse_* (com `fim`) | `lista_mista`: sequência mista de inserções e remoções na LSE | a lista continua consistente (`inicio`, `fim` e `tamanho`) | antes: não chegava a rodar; depois, igual ao esperado | aprovado |
+| T37 | M08 | lse_inserir_fim (otimização) | `test_m08` com a LSE **sem** `fim` (commit `20f5a66`, 24/11) e com a LSE **com** `fim` (atual) | passa nas duas versões; só o custo do `enfileirar` muda | LSE sem `fim`: aprovado; LSE com `fim`: aprovado | aprovado |
+| T38 | M02 a M07 | regressão com a LSE nova | `make test_missoes` | as missões anteriores continuam passando | M02 a M08 passaram | aprovado |
+| T39 | M08 | fila e LSE | `test_m08` com AddressSanitizer e UBSan | sem erros de memória nem comportamento indefinido | `codigo: 0`, sem mensagens do ASan | aprovado |
+
+### Antes da implementação
+Com o kit da M08 instalado, `fila_criar`, `fila_enfileirar` e `fila_desenfileirar` já estavam feitas pelo Romário, mas `fila_frente` e `fila_destruir` ainda eram stubs (devolviam `NULL` e não faziam nada). Nesse estado o `make test_m08` compilava, mas abortava na asserção `fila_frente(f) == &a`, em `test_m08.c:26`. Por isso nenhum dos três testes (`fifo`, `propriedade`, `lista_mista`) chegava ao fim.
+
+### Depois da implementação (01/12)
+`fila_frente` e `fila_destruir` foram implementadas só com a interface pública da LSE (`lse_primeiro` e `lse_destruir`).
+```
+$ make test_m08; echo "codigo: $?"
+(...)
+./build/test_m08_incremental
+M08: testes aprovados
+codigo: 0
+```
+
+### Otimização da LSE: antes e depois
+O ponteiro `fim` entrou na `src/lse.c` no commit `0d6542c` (30/11), antes de o `test_m08` poder passar (a fila ainda estava incompleta). Por isso o "antes" foi **reconstruído pelo Git**: a LSE do commit `20f5a66` (24/11) é a última sem `fim`, e nenhum commit mexeu na `lse.c` entre os dois. O arquivo antigo foi gravado só em `build/`, sem alterar nada do projeto.
+```
+$ git show 20f5a66:src/lse.c > build/lse_antes.c
+$ grep -c "l->fim" build/lse_antes.c
+0
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude missoes/M08/test_m08.c src/fila.c build/lse_antes.c -o build/test_m08_antes && ./build/test_m08_antes; echo "codigo: $?"
+M08: testes aprovados
+codigo: 0
+```
+A fila funciona sobre a LSE sem `fim`, mas o `lse_inserir_fim` antigo percorre a lista inteira para achar o último nó:
+```
+t_elem *atual = l->inicio;
+while (atual->prox != NULL)
+{
+    atual = atual->prox;
+}
+atual->prox = novo;
+```
+Esse laço roda n-1 vezes numa lista de n elementos, então `fila_enfileirar` custava **O(n)**. Com a LSE atual (`fim` mantido), o mesmo `test_m08` também passa (seção anterior), e a complexidade cai para **O(1)**.
+
+### Justificativa por inspeção: a inserção no fim não percorre a lista
+No `lse_inserir_fim` atual (`src/lse.c`, linhas 100 a 124) **não existe laço** (`while`/`for`) nem chamada a função que percorra a lista. Ele faz um número fixo de operações, qualquer que seja o tamanho da lista: uma alocação (`malloc`), a ligação `l->fim->prox = novo` (linha 122), ou `l->inicio = novo` se a lista estava vazia, e a atualização `l->fim = novo` (linha 124). O custo não depende de `tamanho`, portanto `lse_inserir_fim` e `fila_enfileirar` são **O(1)**. `fila_desenfileirar` e `fila_frente` já eram O(1), pois usam o início da lista. Não foi feita medição de tempo; a conclusão vem da inspeção do código.
+
+### Atualização do `fim` em cada operação
+Invariantes (comentário da `struct lse`, linhas 20 a 22): lista vazia tem `inicio == NULL`, `fim == NULL` e `tamanho == 0`; lista não vazia tem `fim` alcançável a partir de `inicio` com `fim->prox == NULL`; com um único nó, `inicio == fim`.
+
+| Operação | Efeito sobre `fim` (linha em `src/lse.c`) | `tamanho` |
+|---|---|---|
+| `lse_criar` | `fim = NULL` junto com `inicio = NULL` (l. 37) | 0 |
+| `lse_inserir_inicio` | se a lista estava vazia, `fim = novo` (l. 76 e 78); senão o último continua o mesmo | +1 |
+| `lse_inserir_fim` | `fim->prox = novo` (l. 122) ou `inicio = novo` se vazia; depois `fim = novo` (l. 124) | +1 |
+| `lse_remover_inicio` | se removeu o único nó, `fim = NULL` (l. 141); senão `fim` não muda | -1 |
+| `lse_remover` (por chave) | se o removido é o último (`atual == l->fim`), `fim = anterior`, que é `NULL` se era o único (l. 199 e 201); senão `fim` não muda | -1 |
+| `lse_inserir_ordenado` | se inseriu no final (lista vazia, maior valor ou empate no fim), `fim = novo` (l. 253); inserção no início ou no meio não muda `fim` | +1 |
+| `lse_destruir` | libera todos os nós e a lista; o `fim` deixa de existir junto com a lista | — |
+| `lse_buscar`, `lse_percorrer`, `lse_primeiro`, `lse_tamanho` | só leitura; não alteram `fim` | — |
+
+### Regressão (M02 a M08)
+```
+$ make test_missoes; echo "codigo: $?"
+(...) M02 a M08 passam
+./build/test_m08_incremental
+M08: testes aprovados
+codigo: 0
+```
+Com a LSE nova (com `fim`), as missões anteriores continuam aprovadas, sem regressão.
+
+### Memória (M08)
+- Compilador: gcc 15.2.0 (Ubuntu, via WSL). Ferramenta: AddressSanitizer e UBSan (o ASan inclui o detector de vazamentos, LeakSanitizer).
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined missoes/M08/test_m08.c src/fila.c src/lse.c -o build/test_m08_asan
+$ ./build/test_m08_asan; echo "codigo: $?"
+M08: testes aprovados
+codigo: 0
+```
+Nenhum vazamento nem acesso inválido foi reportado. O valgrind não está instalado neste ambiente.
+- A fila nunca libera cargas ao desenfileirar: só `fila_destruir`, com callback, libera as cargas restantes (T35).
+
+### Casos-limite cobertos
+- Ordem FIFO e `fila_frente` sem remover (T34).
+- Cargas não liberadas ao desenfileirar; callback libera as restantes ao destruir (T35).
+- Sequência mista de inserções e remoções mantendo `inicio`, `fim` e `tamanho` (T36).
+- Fila `NULL`: `fila_frente` e `fila_desenfileirar` devolvem `NULL`; `fila_destruir(NULL, ...)` não faz nada (por inspeção do código).
+- Fila vazia: `fila_frente` e `fila_desenfileirar` devolvem `NULL` (por inspeção do código).
+- Fila com um único elemento: `inicio == fim`; ao desenfileirar, `fim` volta a `NULL` (por inspeção do código).
+
+### O que ainda não foi testado
+- Falha de `malloc` em `fila_criar` e em `lse_inserir_fim`: não há teste de injeção de falha para a fila; o tratamento (liberar a alocação parcial e devolver `NULL`/`0`) foi conferido só por inspeção.
+- Tempo de execução: a complexidade O(1) vem da inspeção do código, sem benchmark.
+- Integração da fila com o player: fica para a M09.
+
+### Problemas encontrados
+- A otimização do `fim` foi feita antes de o `test_m08` poder passar, o que impediu o registro "antes" na hora; foi reconstruído pelo Git (seção acima), sem alterar nenhum arquivo do projeto.
+- Uma busca no Git pelo texto `t_elem *fim` apontou um commit antigo da M02 (texto parecido); foi descartada, e o commit certo foi identificado pelo acesso ao campo `l->fim` (`0d6542c`).
