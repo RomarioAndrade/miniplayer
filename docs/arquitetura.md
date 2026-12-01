@@ -388,3 +388,119 @@ A exclusão segura de uma música (retirá-la das pilhas antes de liberá-la) fi
 - `player_anterior` e `player_avancar`: O(1), porque só consultam, empilham e desempilham o topo (todas O(1) na pilha, que delega para o início da lista).
 - `player_reproduzir`: O(k), com k o tamanho do avanço, porque esvazia o avanço desempilhando um a um (o empilhar no histórico é O(1)). Sem ramificação (avanço vazio), custa O(1).
 - `player_destruir`: O(h + k), com h o tamanho do histórico e k o do avanço, pois `pilha_destruir` percorre os nós; o custo do callback não conta, e as músicas não são tocadas.
+
+## M08 — Fila por composição e LSE com ponteiro `fim`
+
+### Relação de composição
+A fila **tem uma** lista: `struct fila { t_lse *lista; };`, privada em `src/fila.c`. O cabeçalho `include/fila.h` expõe só `typedef struct fila t_fila`, então quem usa a fila não enxerga a lista. A fila não tem nós próprios: o encadeamento continua todo dentro da LSE, e `fila.c` usa apenas a interface pública de `lse.h`, sem acessar `t_elem` nem os campos de `t_lse`. É a mesma ideia da pilha (M06).
+
+````
+t_fila (malloc em fila_criar)
+    └── t_lse (lse_criar)
+            └── nós t_elem (alocados pela LSE)
+                    └── carga (pertence a quem a inseriu)
+````
+
+Cada operação da fila é delegada a uma operação da LSE:
+
+| Operação da fila | Operação da LSE | Observação |
+|---|---|---|
+| `fila_criar` | `lse_criar` | mais o `malloc` do `t_fila` |
+| `fila_enfileirar` | `lse_inserir_fim` | entra no fim da lista |
+| `fila_desenfileirar` | `lse_remover_inicio` | sai do início da lista |
+| `fila_frente` | `lse_primeiro` | lê o início sem remover |
+| `fila_destruir` | `lse_destruir` | depois, `free` do `t_fila` |
+
+### Por que enfileirar no fim e desenfileirar no início
+A fila é FIFO: o primeiro a entrar é o primeiro a sair. Na lista simplesmente encadeada, o início é o lado onde remover custa O(1). Já remover o **último** nó exigiria achar o anterior, o que custa O(n) mesmo com o ponteiro `fim`. Por isso o certo é enfileirar no fim e desenfileirar no início, e é para o fim ficar barato que a LSE ganha o ponteiro `fim` (abaixo). Na pilha (M06) as duas operações eram no início; na fila, não.
+
+### Criação e falha parcial
+`fila_criar` faz duas alocações, uma de cada vez:
+1. `malloc` do `t_fila`. Se falhar, nada foi alocado ainda e a função devolve `NULL`.
+2. `lse_criar()`. Se falhar, o `t_fila` do passo 1 já existe e seria perdido, então ele é liberado com `free` antes de devolver `NULL`.
+
+Regra usada (a mesma da pilha): em uma falha, libera-se o que **deu certo antes**, nunca o ponteiro que acabou de falhar (que é `NULL`). O `t_fila` é liberado com `free` porque quem o criou foi o próprio `fila.c`.
+
+### Destruição e propriedade das cargas
+`fila_destruir(f, d)` não faz nada se `f` for `NULL`. Caso contrário, destrói **primeiro a lista** (`lse_destruir(f->lista, d)`) e **depois** libera o `t_fila` (`free(f)`), porque o ponteiro da lista está guardado dentro da fila. A fila e a lista são donas apenas dos nós. Se `d` for `NULL`, só os nós são liberados; se houver callback, ele é chamado em cada carga que ainda estiver na fila. `fila_desenfileirar` devolve a carga **sem liberá-la**: quem desenfileira passa a cuidar dela.
+
+### O ponteiro `fim` na LSE (etapa B)
+Para o enfileirar não percorrer a lista, a `struct lse` (privada em `src/lse.c`) ganhou um campo:
+````
+struct lse {
+    t_elem *inicio;
+    t_elem *fim;      /* último nó; NULL se vazia */
+    int tamanho;
+};
+````
+Invariantes, que toda operação que altera a lista precisa preservar:
+- lista vazia: `inicio == NULL`, `fim == NULL` e `tamanho == 0`;
+- lista não vazia: `fim` é alcançável a partir de `inicio` e `fim->prox == NULL`;
+- lista com um nó: `inicio == fim`;
+- o número de nós alcançáveis a partir de `inicio` é igual a `tamanho`.
+
+`include/lse.h` não mudou: o `fim` é detalhe interno, então a pilha, o player e os testes anteriores continuam funcionando sem alteração. Foram revisadas todas as operações que alteram a lista (`lse_criar`, `lse_inserir_inicio`, `lse_inserir_fim`, `lse_inserir_ordenado`, `lse_remover_inicio`, `lse_remover` e `lse_destruir`); a tabela de quando cada uma atualiza o `fim` está no `relatorio-testes.md` (M08).
+
+### Estado da fila passo a passo (atividade 1)
+Sequência: criar a fila, enfileirar A, B e C, desenfileirar duas vezes e enfileirar D. As setas mostram os ponteiros `inicio` e `fim` da lista interna.
+
+1. `fila_criar`: lista vazia, `tamanho = 0`.
+````
+inicio -> NULL
+fim    -> NULL
+````
+2. `fila_enfileirar(A)`: lista vazia, então `inicio` e `fim` apontam para o novo nó. `tamanho = 1`.
+````
+inicio -> [A] -> NULL
+           ^
+fim -------+
+````
+3. `fila_enfileirar(B)`: `A->prox = B` e `fim` passa a apontar para B. `tamanho = 2`.
+````
+inicio -> [A] -> [B] -> NULL
+                  ^
+fim --------------+
+````
+4. `fila_enfileirar(C)`: `B->prox = C` e `fim` passa a apontar para C. `tamanho = 3`. Frente = A.
+````
+inicio -> [A] -> [B] -> [C] -> NULL
+                         ^
+fim ---------------------+
+````
+5. `fila_desenfileirar` devolve A: `inicio` avança para B; `fim` continua em C. `tamanho = 2`.
+````
+inicio -> [B] -> [C] -> NULL
+                  ^
+fim --------------+
+````
+6. `fila_desenfileirar` devolve B: `inicio` avança para C e passa a ser igual a `fim` (lista com um nó). `tamanho = 1`.
+````
+inicio -> [C] -> NULL
+           ^
+fim -------+
+````
+7. `fila_enfileirar(D)`: `C->prox = D` e `fim` passa a apontar para D. `tamanho = 2`. Ordem de saída daqui em diante: C, depois D.
+````
+inicio -> [C] -> [D] -> NULL
+                  ^
+fim --------------+
+````
+Se, em seguida, C e D fossem desenfileirados, ao remover o último nó a LSE zera também o `fim` (`inicio == NULL` e `fim == NULL`), voltando ao estado do passo 1.
+
+### Invariantes da fila
+- `f != NULL` e `f->lista != NULL` em qualquer fila válida criada por `fila_criar`.
+- A ordem da fila é a ordem da lista: a frente é o primeiro nó; o próximo a entrar vai depois do último.
+- Uma fila vazia tem `fila_frente` e `fila_desenfileirar` devolvendo `NULL`; como `NULL` também pode ser uma carga inserida, quem precisa distinguir deve guardar cargas não nulas.
+
+### Complexidade
+| Operação | Antes (LSE sem `fim`) | Depois (LSE com `fim`) | Motivo |
+|---|---|---|---|
+| `fila_criar` | O(1) | O(1) | duas alocações |
+| `fila_enfileirar` (`lse_inserir_fim`) | O(n) | **O(1)** | antes percorria a lista até o último nó; agora liga direto em `fim` |
+| `fila_desenfileirar` | O(1) | O(1) | remove o início |
+| `fila_frente` | O(1) | O(1) | lê o início |
+| `fila_destruir` | O(n) | O(n) | libera cada nó (e chama o callback em cada carga restante) |
+| `lse_inserir_ordenado` | O(n) | O(n) | precisa achar a posição |
+| `lse_remover` (por chave) | O(n) | O(n) | precisa achar o nó |
+
+O custo da otimização é um ponteiro a mais por lista e a obrigação de cada operação que altera a lista manter o `fim` correto. O ganho é que enfileirar passou de O(n) para O(1), sem mudar a interface pública da LSE.
