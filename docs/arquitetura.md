@@ -504,3 +504,92 @@ Se, em seguida, C e D fossem desenfileirados, ao remover o último nó a LSE zer
 | `lse_remover` (por chave) | O(n) | O(n) | precisa achar o nó |
 
 O custo da otimização é um ponteiro a mais por lista e a obrigação de cada operação que altera a lista manter o `fim` correto. O ganho é que enfileirar passou de O(n) para O(1), sem mudar a interface pública da LSE.
+## M09 — Fila de reprodução no player
+
+O `player` da M07 ganhou uma terceira estrutura: a **fila de reprodução** da M08 (`t_fila *reproducao`), com as músicas que o usuário pediu para tocar em seguida. As pilhas continuam cuidando da **navegação** (voltar e avançar no que já foi tocado). A fila cuida do **que vem depois**. São mecanismos independentes: `player_anterior` e `player_avancar` não consomem a fila, e `player_proximo` não lê as pilhas.
+
+### Relação de composição
+```
+t_player (malloc em player_criar)
+   ├── atual       -> t_musica *   (referência, pertence à biblioteca)
+   ├── historico   -> t_pilha      (pilha_criar)
+   ├── avanco      -> t_pilha      (pilha_criar)
+   └── reproducao  -> t_fila       (fila_criar)
+                        └── t_lse (com fim) -> nós t_elem -> referências a t_musica
+```
+O `player.c` usa só as interfaces públicas de `pilha.h` e `fila.h`. Não acessa os campos da fila nem a LSE dentro dela. `include/player.h` continua expondo só `typedef struct player t_player`.
+
+### Operações novas
+- **`player_enfileirar(p, m)`**: põe a referência `m` no fim da fila (`fila_enfileirar`). Não mexe em `atual` nem nas pilhas. Rejeita `p` ou `m` nulos, para que a fila nunca guarde `NULL`. Duplicatas são permitidas: a mesma música pode entrar várias vezes.
+- **`player_proxima(p)`**: só **consulta** a frente (`fila_frente`), sem retirar. Por isso recebe `const t_player *`.
+- **`player_proximo(p)`**: toca a frente da fila e a retira. A reprodução segue o contrato de `player_reproduzir` da M07, então empilha a atual no histórico e esvazia o avanço.
+
+### Exemplo de execução, passo a passo
+Histórico e avanço da base para o topo; fila da frente para o fim.
+```
+ação              histórico   atual   avanço   fila
+reproduzir A      —           A       —        —
+enfileirar B, C   —           A       —        B,C
+próximo           A           B       —        C
+anterior          —           A       B        C      (a fila não muda)
+próximo           A           C       —        —      (o avanço B é descartado)
+avançar           A           C       —        —      (falha: avanço vazio)
+```
+O último `avançar` falha porque **avançar no histórico não é consumir a fila**: depois do segundo `próximo`, o avanço ficou vazio. Ter músicas na fila não mudaria esse resultado.
+
+### Ordem das operações em `player_proximo`
+1. **Consultar** a frente com `fila_frente`, sem retirar. Se a fila estiver vazia, devolve `0` sem alterar nada.
+2. **Reproduzir** essa música com `player_reproduzir`. É a única etapa que pode falhar (ao empilhar a atual no histórico). Se falhar, devolve `0`, e a fila, a atual e as pilhas ficam intactas.
+3. Só então **desenfileirar** com `fila_desenfileirar`, que não aloca e não falha.
+
+Se a ordem fosse "desenfileirar e depois reproduzir", uma falha de alocação no passo 2 faria a música sair da fila sem ser tocada, e ela se perderia. É a mesma ideia de `anterior` e `avançar` na M07: primeiro consultar, depois efetivar.
+
+Quando a frente da fila já é a música atual, `player_reproduzir` devolve sucesso sem alterar nada. Então `player_proximo` apenas consome essa entrada da fila, sem mexer no histórico nem no avanço.
+
+### Criação e falha parcial
+`player_criar` faz quatro alocações, uma de cada vez. Em cada falha libera só o que **já tinha dado certo**:
+
+| Falha em | Já existe | O que é liberado |
+|---|---|---|
+| `malloc` do `t_player` | nada | nada; devolve `NULL` |
+| `pilha_criar` (histórico) | `t_player` | `free(p)` |
+| `pilha_criar` (avanço) | `t_player`, histórico | `pilha_destruir(historico, NULL)` e `free(p)` |
+| `fila_criar` (M09) | `t_player`, histórico, avanço | `pilha_destruir` nas duas pilhas (com `NULL`) e `free(p)` |
+
+O ponteiro que acabou de falhar é `NULL`, então não há nada dele para destruir. Chamar `fila_destruir(NULL, ...)` nesse ponto não faria nada, e esquecer as pilhas deixaria memória sem dono (vazamento).
+
+### Destruição e propriedade das músicas
+`player_destruir` destrói as três estruturas (`pilha_destruir` no histórico e no avanço, `fila_destruir` na fila), todas com destruidor `NULL`, e depois faz `free(p)`. O `NULL` diz para liberar só os nós e não tocar nas cargas, porque **as músicas pertencem à biblioteca**: quem cria a carga é quem a libera. Se o player liberasse as músicas:
+- a biblioteca ficaria com ponteiros inválidos (*use-after-free*);
+- a biblioteca liberaria as mesmas músicas de novo (*double free*);
+- uma música duplicada na fila, ou presente ao mesmo tempo na fila e no histórico, seria liberada mais de uma vez.
+
+A exclusão de músicas da biblioteca continua fora do escopo: o chamador não deve excluir uma música que ainda esteja referenciada pelo player.
+
+### Análise de falhas de alocação (operações novas)
+| Operação | Onde pode falhar | Estado depois da falha |
+|---|---|---|
+| `player_criar` | `fila_criar` | Devolve `NULL`; as duas pilhas e o `t_player` são liberados. |
+| `player_enfileirar` | `fila_enfileirar` (alocação do nó) | Devolve `0`; a fila, a atual e as pilhas ficam como estavam. |
+| `player_proximo` | `pilha_empilhar` dentro de `player_reproduzir` | Devolve `0` antes de desenfileirar; a música continua na frente da fila. |
+| `player_proxima` | não aloca | — |
+
+Os testes do kit não simulam falha de alocação. `tests/test_player_falha.c` simula essas falhas com uma pilha e uma fila falsas (detalhes no `relatorio-testes.md`, M09).
+
+### Invariantes
+- As pilhas e a fila nunca contêm `NULL`.
+- A ordem da fila é a ordem de `player_enfileirar`; só `player_proximo` retira entradas, e sempre uma por vez.
+- `player_reproduzir`, `player_anterior` e `player_avancar` não alteram a fila.
+- A mesma música pode estar ao mesmo tempo como `atual`, nas pilhas e na fila, e mais de uma vez na fila.
+
+### Complexidade
+| Operação | Custo | Motivo |
+|---|---|---|
+| `player_criar` | O(1) | quatro alocações |
+| `player_enfileirar` | O(1) | `lse_inserir_fim` usa o ponteiro `fim` da M08 |
+| `player_proxima` | O(1) | lê o início da lista |
+| `player_proximo` | O(k + 1) | k entradas do avanço a esvaziar quando a música muda; consultar e desenfileirar são O(1) |
+| `player_anterior`, `player_avancar` | O(1) | como na M07 |
+| `player_destruir` | O(h + a + q) | h histórico, a avanço, q fila: cada nó é liberado, e as músicas não são tocadas |
+
+Os custos assumem alocação em tempo constante.

@@ -546,3 +546,78 @@ Nenhum vazamento nem acesso inválido foi reportado. O valgrind não está insta
 ### Problemas encontrados
 - A otimização do `fim` foi feita antes de o `test_m08` poder passar, o que impediu o registro "antes" na hora; foi reconstruído pelo Git (seção acima), sem alterar nenhum arquivo do projeto.
 - Uma busca no Git pelo texto `t_elem *fim` apontou um commit antigo da M02 (texto parecido); foi descartada, e o commit certo foi identificado pelo acesso ao campo `l->fim` (`0d6542c`).
+## M09 — Fila de reprodução no player
+| ID | Missão | Função/contrato | Entrada/cenário | Resultado esperado | Resultado obtido | Status |
+|---|---|---|---|---|---|---|
+| T40 | M09 | player_enfileirar, player_proxima | fila vazia, `NULL`, duplicatas (A, A, B); consultar duas vezes | rejeita `NULL`; aceita duplicatas; `proxima` devolve a frente sem retirar; `atual` não muda | igual ao esperado (teste temporário, ver abaixo) | aprovado |
+| T41 | M09 | player_reproduzir, player_anterior, player_avancar | seleção direta e navegação com a fila cheia | nenhuma delas consome a fila | igual ao esperado (teste temporário) | aprovado |
+| T42 | M09 | player_criar, player_destruir | criar e destruir o player com a fila ainda cheia, com ASan | nenhum vazamento; músicas intactas | ASan sem mensagens (teste temporário) | aprovado |
+| T43 | M09 | player_criar (falha) | `test_player_falha`: as duas pilhas são criadas e `fila_criar` falha | devolve `NULL` e libera as duas pilhas | aprovado com a versão de referência (ver abaixo) | pendente (`player_proximo`) |
+| T44 | M09 | player_enfileirar (falha) | `test_player_falha`: `fila_enfileirar` falha | devolve `0`; fila, atual e pilhas intactas | aprovado com a versão de referência | pendente (`player_proximo`) |
+| T45 | M09 | player_proximo (falha) | `test_player_falha`: empilhar a atual no histórico falha | devolve `0`; a música continua na frente da fila | aprovado com a versão de referência | pendente (`player_proximo`) |
+| T46 | M09 | integração e limites | `make test_m09` (`integracao` e `limites`) | `M09: testes aprovados.` | não compila: `player_proximo` ainda é stub | pendente (`player_proximo`) |
+| T47 | M02 a M08 | regressão | `make test_missoes` | as missões anteriores continuam passando | M02 a M06 e M08 passam; M07 não compila (mesmo motivo) | pendente (`player_proximo`) |
+
+### Antes da implementação
+Com o kit da M09 instalado (commit `593dd70`) e só as declarações em `include/player.h`, `make test_m09` não compilava. O stub de `player_proximo` passava o player para `fila_frente`:
+```
+$ make test_m09
+src/player.c:164:24: error: passing argument 1 of ‘fila_frente’ from incompatible pointer type [-Wincompatible-pointer-types]
+src/player.c:164:12: error: returning ‘void *’ from a function with return type ‘int’ makes integer from pointer without a cast [-Wint-conversion]
+```
+
+### Partes do Romário (03/12)
+Implementados: o campo `reproducao`, `player_criar` (liberando as duas pilhas se a fila falhar), `player_destruir` (destruindo também a fila), `player_enfileirar` e `player_proxima`. Problemas corrigidos durante a implementação:
+- `player_proxima` usava `fila_desenfileirar`, que **retirava** a música. Passou a usar `fila_frente`, que só consulta.
+- Na falha de `fila_criar`, o código chamava `fila_destruir` na fila que não existia (`NULL`) e deixava as duas pilhas sem liberar. Passou a destruir as duas pilhas.
+
+Enquanto `player_proximo` não compila, as funções acima foram conferidas com uma **cópia temporária** de `src/player.c` (fora do projeto) em que `player_proximo` devolve `0`. Um teste temporário cobriu T40 a T42 com AddressSanitizer e UBSan:
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined teste_romario.c player_stub.c src/pilha.c src/fila.c src/lse.c -o teste_romario
+$ ./teste_romario; echo "codigo: $?"
+partes do Romario: OK
+codigo: 0
+```
+
+### Teste próprio de falhas de alocação (ampliado)
+`tests/test_player_falha.c` ganhou uma **fila falsa** (vetor simples), ao lado da pilha falsa da M07, com falhas programáveis em `fila_criar` e `fila_enfileirar`. Continua sendo compilado só com `src/player.c`. Casos novos:
+- `falha_ao_criar`: as duas pilhas são criadas e a fila falha. Confere que `player_criar` devolve `NULL` e que as duas pilhas foram destruídas (`criadas == destruidas == 2`). No caminho sem falha, confere que a fila também é destruída.
+- `falha_ao_enfileirar`: o enfileirar falha, a música não entra e o estado não muda.
+- `falha_ao_proximo`: o empilhar no histórico falha durante `player_proximo`. Confere que a atual continua a mesma, que a frente da fila continua a mesma e que o histórico continua vazio.
+
+Os dois últimos casos usam `player_proximo`, que é a parte do João. Para validar o próprio teste, ele foi rodado com uma versão de referência de `player_proximo` (consultar → reproduzir → desenfileirar), também numa cópia temporária, e passou. O mesmo aconteceu com o `test_m09` e o `test_m07`:
+```
+$ ./falha_ref; echo "codigo: $?"
+test_player_falha: OK
+codigo: 0
+$ ./m09_ref; echo "codigo: $?"
+M09: testes aprovados.
+codigo: 0
+```
+Esses resultados valem para a versão de referência. O resultado com o `player_proximo` real ainda precisa ser registrado.
+
+### Problema encontrado: a M07 deixou de linkar
+Como `src/player.c` passou a usar a fila, o alvo do kit da M07 (`missoes/M07/Makefile.incremental`), que compila `player.c` só com `pilha.c` e `lse.c`, passaria a falhar com `undefined reference to fila_frente`. Para não alterar o arquivo do kit, o Makefile principal acrescenta `src/fila.c` aos pré-requisitos de `build/test_m07_incremental`. A receita do kit usa `$(filter %.c,$^)`, e `$^` reúne os pré-requisitos de todas as regras do alvo:
+```
+$ make -n -B build/test_m07_incremental
+gcc (...) missoes/M07/test_m07.c src/player.c src/pilha.c src/lse.c src/fila.c -o build/test_m07_incremental
+```
+
+### Depois da implementação
+*Pendente, a registrar quando `player_proximo` estiver pronto:* saída de `make test_m09`, de `make test_missoes` e de `test_player_falha` com o código real.
+
+### Memória (M09)
+- Compilador: gcc 14.2.0 (Debian). Ferramenta: AddressSanitizer e UBSan (o ASan inclui o LeakSanitizer).
+- Nos testes temporários, criar e destruir o player com a fila cheia não gerou vazamento nem acesso inválido. As músicas continuaram intactas depois de `player_destruir` (`a.id == 1`, etc.).
+- *Pendente:* rodar `test_m09` com `-fsanitize=address,undefined` depois do `player_proximo` real.
+
+### Casos-limite cobertos
+- Player `NULL` em `player_enfileirar` e `player_proxima`; música `NULL` em `player_enfileirar` (T40).
+- Fila vazia: `player_proxima` devolve `NULL` (T40).
+- Duplicatas na fila (T40).
+- Fila cheia na destruição, sem liberar músicas (T42).
+- Falhas de alocação em `fila_criar`, `fila_enfileirar` e na reprodução de `player_proximo` (T43 a T45, simuladas).
+
+### O que ainda não foi testado
+- Falha do `malloc` do próprio `t_player`: não é simulada; no código, devolve `NULL` antes de qualquer outra alocação.
+- Demonstração com a biblioteca: fica com o João.

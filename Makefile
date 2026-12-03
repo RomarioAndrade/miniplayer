@@ -34,3 +34,8 @@ TESTES_MISSOES := $(patsubst missoes/M%/Makefile.incremental,test_m%,$(ARQUIVOS_
 
 # Executa todos os testes das missões instaladas.
 test_missoes: $(TESTES_MISSOES)
+
+# M09: o player passou a usar a fila, então o teste da M07 (que compila src/player.c)
+# também precisa de src/fila.c. A receita do kit usa $(filter %.c,$^), e $^ reúne os
+# pré-requisitos de todas as regras do alvo, então basta acrescentá-los aqui.
+build/test_m07_incremental: src/fila.c include/fila.h

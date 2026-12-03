@@ -33,7 +33,8 @@ t_player *player_criar(void)
     p->reproducao = fila_criar();
     if (p->reproducao == NULL)
     {
-        fila_destruir(p->reproducao,NULL);
+        pilha_destruir(p->historico,NULL);
+        pilha_destruir(p->avanco,NULL);
         free(p);
         return NULL;
     }
@@ -151,11 +152,8 @@ t_musica *player_proxima(const t_player *p)
     if (p == NULL) {
         return NULL;
     }
-    t_musica *proxima = fila_desenfileirar(p->reproducao);
-    if (proxima == NULL) {
-        return NULL;
-    }
-    return proxima;
+    /* Só consulta a frente: a fila não muda. */
+    return fila_frente(p->reproducao);
 }
 
 int player_proximo(t_player *p)
