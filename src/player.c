@@ -1,5 +1,6 @@
 #include "player.h"
 #include "pilha.h"
+#include "fila.h"
 #include <stddef.h>
 #include <stdlib.h>
 
@@ -9,6 +10,7 @@ struct player
     t_musica *atual;
     t_pilha *historico;
     t_pilha *avanco;
+    t_fila *reproducao;
 };
 
 t_player *player_criar(void)
@@ -28,6 +30,14 @@ t_player *player_criar(void)
         free(p);
         return NULL;
     }
+    p->reproducao = fila_criar();
+    if (p->reproducao == NULL)
+    {
+        fila_destruir(p->reproducao,NULL);
+        free(p);
+        return NULL;
+    }
+    
     p->atual = NULL;
     return p;
 }
@@ -124,5 +134,35 @@ void player_destruir(t_player *p)
     /* NULL como destruidor: as músicas pertencem ao chamador. */
     pilha_destruir(p->historico, NULL);
     pilha_destruir(p->avanco, NULL);
+    fila_destruir(p->reproducao, NULL);
     free(p);
 }
+
+int player_enfileirar(t_player *p, t_musica *m)
+{
+    if (p == NULL || m == NULL) {
+        return 0;
+    }
+    return fila_enfileirar(p->reproducao, m);
+}
+
+t_musica *player_proxima(const t_player *p)
+{
+    if (p == NULL) {
+        return NULL;
+    }
+    t_musica *proxima = fila_desenfileirar(p->reproducao);
+    if (proxima == NULL) {
+        return NULL;
+    }
+    return proxima;
+}
+
+int player_proximo(t_player *p)
+{
+    if (p == NULL) {
+        return 0;
+    }
+    return fila_frente(p);
+}
+

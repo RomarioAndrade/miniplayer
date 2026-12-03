@@ -13,4 +13,9 @@ int player_avancar(t_player *p);
 t_musica *player_atual(const t_player *p);
 void player_destruir(t_player *p);
 
+// M09
+int player_enfileirar(t_player *p, t_musica *m);
+t_musica *player_proxima(const t_player *p);
+int player_proximo(t_player *p);
+
 #endif
