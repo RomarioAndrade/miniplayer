@@ -546,17 +546,19 @@ Nenhum vazamento nem acesso inválido foi reportado. O valgrind não está insta
 ### Problemas encontrados
 - A otimização do `fim` foi feita antes de o `test_m08` poder passar, o que impediu o registro "antes" na hora; foi reconstruído pelo Git (seção acima), sem alterar nenhum arquivo do projeto.
 - Uma busca no Git pelo texto `t_elem *fim` apontou um commit antigo da M02 (texto parecido); foi descartada, e o commit certo foi identificado pelo acesso ao campo `l->fim` (`0d6542c`).
+
 ## M09 — Fila de reprodução no player
 | ID | Missão | Função/contrato | Entrada/cenário | Resultado esperado | Resultado obtido | Status |
 |---|---|---|---|---|---|---|
 | T40 | M09 | player_enfileirar, player_proxima | fila vazia, `NULL`, duplicatas (A, A, B); consultar duas vezes | rejeita `NULL`; aceita duplicatas; `proxima` devolve a frente sem retirar; `atual` não muda | igual ao esperado (teste temporário, ver abaixo) | aprovado |
 | T41 | M09 | player_reproduzir, player_anterior, player_avancar | seleção direta e navegação com a fila cheia | nenhuma delas consome a fila | igual ao esperado (teste temporário) | aprovado |
 | T42 | M09 | player_criar, player_destruir | criar e destruir o player com a fila ainda cheia, com ASan | nenhum vazamento; músicas intactas | ASan sem mensagens (teste temporário) | aprovado |
-| T43 | M09 | player_criar (falha) | `test_player_falha`: as duas pilhas são criadas e `fila_criar` falha | devolve `NULL` e libera as duas pilhas | aprovado com a versão de referência (ver abaixo) | pendente (`player_proximo`) |
-| T44 | M09 | player_enfileirar (falha) | `test_player_falha`: `fila_enfileirar` falha | devolve `0`; fila, atual e pilhas intactas | aprovado com a versão de referência | pendente (`player_proximo`) |
-| T45 | M09 | player_proximo (falha) | `test_player_falha`: empilhar a atual no histórico falha | devolve `0`; a música continua na frente da fila | aprovado com a versão de referência | pendente (`player_proximo`) |
-| T46 | M09 | integração e limites | `make test_m09` (`integracao` e `limites`) | `M09: testes aprovados.` | não compila: `player_proximo` ainda é stub | pendente (`player_proximo`) |
-| T47 | M02 a M08 | regressão | `make test_missoes` | as missões anteriores continuam passando | M02 a M06 e M08 passam; M07 não compila (mesmo motivo) | pendente (`player_proximo`) |
+| T43 | M09 | player_criar (falha) | `test_player_falha`: as duas pilhas são criadas e `fila_criar` falha | devolve `NULL` e libera as duas pilhas | igual ao esperado, com o `player_proximo` real (também com ASan) | aprovado |
+| T44 | M09 | player_enfileirar (falha) | `test_player_falha`: `fila_enfileirar` falha | devolve `0`; fila, atual e pilhas intactas | igual ao esperado, com o `player_proximo` real (também com ASan) | aprovado |
+| T45 | M09 | player_proximo (falha) | `test_player_falha`: empilhar a atual no histórico falha | devolve `0`; a música continua na frente da fila | igual ao esperado, com o `player_proximo` real (também com ASan) | aprovado |
+| T46 | M09 | integração e limites | `make test_m09` (`integracao` e `limites`) | `M09: testes aprovados.` | antes: não compilava (stub de `player_proximo`); depois: `M09: testes aprovados.`, código 0 (também com ASan) | aprovado |
+| T47 | M02 a M09 | regressão | `make test_missoes` | as missões anteriores continuam passando | M02 a M09 passam (código 0) | aprovado |
+| T48 | M09 | demonstração com biblioteca | `tests/demo_m09.c`: biblioteca (LSE) com 3 músicas, roteiro do enunciado e destruição | retornos 1, 1, 1, 1, 1, 1, 0; avançar não consome a fila; a biblioteca libera as músicas uma única vez | igual ao esperado; com ASan e UBSan, sem mensagens (código 0) | aprovado |
 
 ### Antes da implementação
 Com o kit da M09 instalado (commit `593dd70`) e só as declarações em `include/player.h`, `make test_m09` não compilava. O stub de `player_proximo` passava o player para `fila_frente`:
@@ -594,7 +596,7 @@ $ ./m09_ref; echo "codigo: $?"
 M09: testes aprovados.
 codigo: 0
 ```
-Esses resultados valem para a versão de referência. O resultado com o `player_proximo` real ainda precisa ser registrado.
+Esses resultados valem para a versão de referência. Com o `player_proximo` real (João, 04/12), os mesmos testes passam (ver "Depois da implementação").
 
 ### Problema encontrado: a M07 deixou de linkar
 Como `src/player.c` passou a usar a fila, o alvo do kit da M07 (`missoes/M07/Makefile.incremental`), que compila `player.c` só com `pilha.c` e `lse.c`, passaria a falhar com `undefined reference to fila_frente`. Para não alterar o arquivo do kit, o Makefile principal acrescenta `src/fila.c` aos pré-requisitos de `build/test_m07_incremental`. A receita do kit usa `$(filter %.c,$^)`, e `$^` reúne os pré-requisitos de todas as regras do alvo:
@@ -604,12 +606,57 @@ gcc (...) missoes/M07/test_m07.c src/player.c src/pilha.c src/lse.c src/fila.c -
 ```
 
 ### Depois da implementação
-*Pendente, a registrar quando `player_proximo` estiver pronto:* saída de `make test_m09`, de `make test_missoes` e de `test_player_falha` com o código real.
+Com o `player_proximo` implementado (João, 04/12), o teste do kit, a regressão e o teste próprio passaram:
+```
+$ make test_m09; echo "codigo: $?"
+(...)
+./build/test_m09_incremental
+M09: testes aprovados.
+codigo: 0
+$ make test_missoes; echo "codigo: $?"
+(...) M02 a M09 passam
+./build/test_m09_incremental
+M09: testes aprovados.
+codigo: 0
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude tests/test_player_falha.c src/player.c -o build/test_player_falha && ./build/test_player_falha; echo "codigo: $?"
+test_player_falha: OK
+codigo: 0
+```
+Compilou sem avisos. Na regressão, o teste da M07 também passa (`M07: todos os testes passaram.`), porque o Makefile principal acrescenta `src/fila.c` ao seu alvo, como descrito acima.
 
 ### Memória (M09)
 - Compilador: gcc 14.2.0 (Debian). Ferramenta: AddressSanitizer e UBSan (o ASan inclui o LeakSanitizer).
 - Nos testes temporários, criar e destruir o player com a fila cheia não gerou vazamento nem acesso inválido. As músicas continuaram intactas depois de `player_destruir` (`a.id == 1`, etc.).
-- *Pendente:* rodar `test_m09` com `-fsanitize=address,undefined` depois do `player_proximo` real.
+- Com o `player_proximo` real, `test_m09` e `test_player_falha` passam com `-fsanitize=address,undefined`, sem nenhum erro de memória (no ambiente do João: gcc 15.2.0, Ubuntu, via WSL); comandos abaixo.
+
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined missoes/M09/test_m09.c src/player.c src/pilha.c src/fila.c src/lse.c -o build/test_m09_asan
+$ ./build/test_m09_asan; echo "codigo: $?"
+M09: testes aprovados.
+codigo: 0
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined tests/test_player_falha.c src/player.c -o build/test_player_falha_asan
+$ ./build/test_player_falha_asan; echo "codigo: $?"
+test_player_falha: OK
+codigo: 0
+```
+Nenhum vazamento nem acesso inválido foi reportado. O valgrind não está instalado neste ambiente.
+
+### Demonstração com biblioteca
+`tests/demo_m09.c` mostra a integração com uma biblioteca de verdade: uma LSE que **possui** as músicas (criadas com `musica_criar`), um player que guarda só referências a elas e o roteiro do enunciado. No fim, `player_destruir` libera as estruturas do player e `lse_destruir(biblioteca, musica_destruir)` libera as músicas uma única vez.
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude tests/demo_m09.c src/musica.c src/lse.c src/pilha.c src/fila.c src/player.c -o build/demo_m09 && ./build/demo_m09; echo "codigo: $?"
+```
+| Ação | Retorno | Atual | Próxima da fila |
+|---|---|---|---|
+| reproduzir A | 1 | A | (vazia) |
+| enfileirar B | 1 | A | B |
+| enfileirar C | 1 | A | B |
+| próximo | 1 | B | C |
+| anterior | 1 | A | C |
+| próximo | 1 | C | (vazia) |
+| avançar | 0 | C | (vazia) |
+
+A última linha confirma que avançar no histórico não consome a fila. O programa termina com `Fim: player e biblioteca destruidos.` e `codigo: 0`. Com `-fsanitize=address,undefined` a saída é a mesma, sem mensagens do ASan e com `codigo: 0` (T48). Ao compilar junto com `src/musica.c`, o `-Wextra` mostra dois avisos `unused parameter` em `musica_t`, uma função não usada anterior à M09; não afetam o resultado.
 
 ### Casos-limite cobertos
 - Player `NULL` em `player_enfileirar` e `player_proxima`; música `NULL` em `player_enfileirar` (T40).
@@ -617,7 +664,16 @@ gcc (...) missoes/M07/test_m07.c src/player.c src/pilha.c src/lse.c src/fila.c -
 - Duplicatas na fila (T40).
 - Fila cheia na destruição, sem liberar músicas (T42).
 - Falhas de alocação em `fila_criar`, `fila_enfileirar` e na reprodução de `player_proximo` (T43 a T45, simuladas).
+- `player_proximo` com fila vazia e com player `NULL`: devolve `0` sem alterar nada (T46).
+- Música da frente igual à atual: `player_proximo` só consome a entrada, sem mexer no histórico nem no avanço (T46, caso `limites`).
+- Falha na reprodução dentro de `player_proximo`: a música continua na frente da fila (T45).
+- `avançar` com o avanço vazio falha, e avançar no histórico não consome a fila (T46, T48).
 
 ### O que ainda não foi testado
 - Falha do `malloc` do próprio `t_player`: não é simulada; no código, devolve `NULL` antes de qualquer outra alocação.
-- Demonstração com a biblioteca: fica com o João.
+- Exclusão segura de músicas referenciadas pelo player e persistência em arquivos: fora do escopo da M09.
+
+### Problemas encontrados
+- O stub de `player_proximo` passava o player no lugar da fila para `fila_frente` (tipos incompatíveis) e não compilava direito. Corrigido com a implementação real: consultar a frente, reproduzir e só então desenfileirar.
+- O `src/player.c` passou a depender de `src/fila.c`, o que quebraria o link do teste da M07; foi resolvido no Makefile principal, sem alterar o kit (ver "Problema encontrado: a M07 deixou de linkar").
+- Ao compilar a demonstração com `src/musica.c`, o `-Wextra` mostra dois avisos `unused parameter` em `musica_t` (função não usada, anterior à M09). Não afetam o resultado, e por enquanto o arquivo não foi alterado.
