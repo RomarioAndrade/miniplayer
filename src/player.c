@@ -161,6 +161,21 @@ int player_proximo(t_player *p)
     if (p == NULL) {
         return 0;
     }
-    return fila_frente(p);
+
+    /* Consulta a frente antes de retirar: se a fila estiver vazia, nada muda. */
+    t_musica *proxima = fila_frente(p->reproducao);
+    if (proxima == NULL) {
+        return 0;
+    }
+
+    /* Única etapa que pode falhar (empilhar a atual no histórico): se falhar,
+       a música continua na frente da fila e o estado anterior fica intacto. */
+    if (player_reproduzir(p, proxima) == 0) {
+        return 0;
+    }
+
+    /* Só retira da fila depois que a reprodução deu certo (não aloca, não falha). */
+    fila_desenfileirar(p->reproducao);
+    return 1;
 }
 
