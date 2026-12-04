@@ -1,0 +1,8 @@
+M10_CFLAGS := -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude
+TESTES_MISSOES += test_m10
+.PHONY: test_m10
+build/test_m10_incremental: missoes/M10/test_m10.c src/persistencia.c src/lse.c src/musica.c include/persistencia.h include/lse.h include/musica.h
+	@mkdir -p build
+	$(CC) $(M10_CFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
+test_m10: build/test_m10_incremental
+	./build/test_m10_incremental
