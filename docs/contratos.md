@@ -318,3 +318,52 @@ A fila é implementada por composição: `struct fila { t_lse *lista; }` fica pr
 - A API da fila não tem `fila_vazia` nem `fila_tamanho`: uma fila vazia é reconhecida por `fila_frente(f) == NULL`, o que só é confiável com cargas não nulas (o mesmo cuidado da pilha).
 - A fila e a lista são donas apenas dos nós; as cargas pertencem a quem as enfileirou, exceto quando `fila_destruir` recebe um callback.
 - A integração da fila com o player fica para a M09.
+
+## M09 — Contratos da fila de reprodução no Player
+
+O `player` da M07 ganhou uma terceira estrutura privada, `t_fila *reproducao`, com as músicas a tocar em seguida. `include/player.h` continua expondo só `typedef struct player t_player`, e `src/player.c` usa apenas as interfaces públicas de `pilha.h` e `fila.h`. As músicas pertencem à biblioteca: o player guarda só referências, e a aplicação deve mantê-las válidas enquanto estiverem no player.
+
+### Invariantes do Player (acréscimo da M09)
+- As pilhas (histórico e avanço) e a fila nunca guardam `NULL`.
+- A ordem da fila é a ordem de `player_enfileirar`; só `player_proximo` retira entradas, uma por vez.
+- `player_reproduzir`, `player_anterior` e `player_avancar` não alteram a fila.
+- A mesma música pode estar ao mesmo tempo como atual, nas pilhas e na fila, e mais de uma vez na fila.
+
+### `int player_enfileirar(t_player *p, t_musica *m)`
+- Pré-condições: `p` criado por `player_criar`, ou `NULL`; `m` é uma referência não nula a uma música da biblioteca.
+- Pós-condições: em sucesso, `m` passa a ser a última da fila; a música atual e as pilhas não mudam. Em falha, nada muda. Duplicatas são permitidas.
+- Retorno: `1` em sucesso; `0` com `p == NULL`, `m == NULL` ou falha de alocação do nó.
+- Memória: a fila aloca o nó; a música não é copiada e continua pertencendo à biblioteca.
+- Complexidade: O(1), porque a LSE mantém o ponteiro `fim` (M08).
+- Delegação: `fila_enfileirar`.
+- Testes: T40, T44, T46.
+
+### `t_musica *player_proxima(const t_player *p)`
+- Pré-condições: `p` criado por `player_criar`, ou `NULL`.
+- Pós-condições: o player não é alterado; a música da frente não é retirada.
+- Retorno: a música da frente da fila; `NULL` com fila vazia ou `p == NULL`.
+- Memória: não aloca nem libera; a música continua pertencendo à biblioteca.
+- Complexidade: O(1).
+- Delegação: `fila_frente`.
+- Testes: T40, T41, T46.
+
+### `int player_proximo(t_player *p)`
+- Pré-condições: `p` criado por `player_criar`, ou `NULL`.
+- Pós-condições: em sucesso, a música da frente é reproduzida e **exatamente uma** entrada sai da fila. A reprodução segue o contrato de `player_reproduzir` (M07): se a música já for a atual, apenas consome a entrada, sem mudar histórico nem avanço; se for diferente, a atual vai para o histórico (a primeira reprodução não empilha `NULL`) e o avanço é esvaziado.
+- Retorno: `1` em sucesso; `0` com `p == NULL` ou fila vazia, sem alterar nada.
+- Falha na reprodução: se `player_reproduzir` falhar (alocação ao empilhar no histórico), devolve `0` e preserva a fila, a música atual e as pilhas.
+- Ordem das operações: consulta a frente com `fila_frente`, reproduz com `player_reproduzir` (única etapa que pode falhar) e só então retira a entrada com `fila_desenfileirar`, que não aloca. Assim uma falha nunca faz uma música sair da fila sem ser tocada.
+- Memória: a LSE libera o nó retirado; a música não é liberada.
+- Complexidade: O(k + 1), com k entradas do avanço a esvaziar quando a música muda.
+- Delegação: `fila_frente`, `player_reproduzir` e `fila_desenfileirar`.
+- Testes: T45, T46.
+
+### Atualização dos contratos da M07
+- `player_criar`: passa a criar também a fila vazia. Em qualquer falha, libera só o que já tinha dado certo (as duas pilhas e o `t_player`, conforme o ponto da falha) e devolve `NULL`. Complexidade O(1). Testes: T43.
+- `player_destruir`: passa a destruir também a fila, sempre com destruidor `NULL` nas três estruturas; as músicas nunca são liberadas. Complexidade O(h + a + q), com h histórico, a avanço e q fila. Testes: T42.
+- `player_reproduzir`, `player_anterior`, `player_avancar` e `player_atual`: contratos **inalterados**. Nenhuma das três primeiras consome a fila; avançar no histórico não é o mesmo que consumir a fila. Testes: T41.
+
+### Observações
+- A API do player não tem exclusão de músicas da biblioteca: quem excluir uma música ainda referenciada pelo player deixa uma referência pendente. A exclusão segura continua fora do escopo.
+- Os testes do kit não simulam falha de alocação; a ordem das operações em `player_proximo` e os casos de falha são verificados em `tests/test_player_falha.c`, com pilha e fila falsas.
+- A persistência em arquivos é a próxima missão.
