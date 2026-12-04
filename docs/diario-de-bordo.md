@@ -180,3 +180,35 @@ s
   - **O que acontece se uma operação esquecer de atualizar o `fim`?** Remover o último nó sem ajustar o `fim` deixaria um ponteiro para um nó liberado, e o próximo enfileirar escreveria em memória já liberada; inserir em lista vazia sem definir `fim` deixaria `fim == NULL` e o enfileirar seguinte acessaria `NULL->prox`. Por isso revisamos todas as operações que alteram a lista.
   - **Qual o custo da otimização?** Um ponteiro a mais por lista e a obrigação de manter o `fim` correto em todas as mutações; em troca, a interface pública da LSE não mudou e o enfileirar ficou O(1).
 - Próxima ação: marcar o `CHECKLIST.md` da M08, atualizar o `README.md` e fazer o commit final da missão. Depois, M09 (integração da fila com o player).
+
+INÍCIO (não copie esta linha)
+## Missão M09 — 02/12 a 04/12
+- Integrantes e papéis: João Guilherme Martins (Tester), Romário Andrade (Desenvolvedor)
+- Objetivo: integrar a fila FIFO da M08 ao controlador `player` da M07, com `player_enfileirar`, `player_proxima` e `player_proximo`, sem quebrar as operações anteriores e sem o player liberar músicas (a biblioteca continua dona delas).
+- O que implementamos: o Romário declarou as três funções em `include/player.h` e, em `src/player.c`, acrescentou o campo privado `t_fila *reproducao`, atualizou `player_criar` e `player_destruir` e fez `player_enfileirar` e `player_proxima`. Ele também ampliou o `tests/test_player_falha.c` com uma fila falsa e três casos novos de falha, acrescentou `src/fila.c` ao alvo da M07 no Makefile principal e escreveu a arquitetura da M09. O João, a pedido do Romário, implementou `player_proximo` e fez a demonstração com biblioteca (`tests/demo_m09.c`), os contratos, o relatório de testes e este diário. O kit foi instalado sem sobrescrever nada, e o teste do professor (`missoes/M09/test_m09.c`) ficou sem alteração.
+- Decisão técnica e justificativa:
+  - **Composição:** o `player` guarda a fila ao lado das duas pilhas e usa só as interfaces públicas de `pilha.h` e `fila.h`. As pilhas cuidam da navegação (voltar e avançar no que já tocou) e a fila cuida do que vem depois; os dois mecanismos são independentes.
+  - **Referências, não cópias:** a fila guarda ponteiros para músicas da biblioteca, e `player_destruir` usa destruidor `NULL` nas três estruturas, então nunca libera músicas. Duplicatas na fila são permitidas e nenhuma estrutura guarda `NULL`.
+  - **Ordem em `player_proximo`:** consultar a frente (`fila_frente`), reproduzir (`player_reproduzir`) e só então retirar (`fila_desenfileirar`). A reprodução é a única etapa que pode falhar (alocação ao empilhar a atual no histórico); como a retirada não aloca, uma falha deixa a música na fila e o estado intacto.
+  - **Reuso do contrato da M07:** `player_proximo` chama `player_reproduzir`, então herda o comportamento: se a música da frente já é a atual, só consome a entrada; se for outra, empilha a atual no histórico e esvazia o avanço.
+  - **Falha na criação:** `player_criar` libera só o que já tinha dado certo (as duas pilhas e o `t_player`), conforme o ponto da falha.
+  - **Teste de falhas com dublês:** o kit não simula falha de alocação, então `tests/test_player_falha.c` troca pilha e fila por versões falsas (vetor simples, com falhas programáveis) e é compilado só com `src/player.c`.
+  - Complexidade: `enfileirar` e `proxima` em O(1) (graças ao `fim` da M08); `proximo` em O(k + 1), com k entradas do avanço a esvaziar quando a música muda; `anterior` e `avancar` em O(1); `destruir` em O(h + a + q).
+- Problema encontrado e solução:
+  - O `player_proximo` começou como stub e chamava `fila_frente` com o player no lugar da fila (tipos incompatíveis), então `make test_m09` não compilava direito. Foi resolvido com a implementação real (consultar, reproduzir e desenfileirar).
+  - Como `src/player.c` passou a usar a fila, o teste da M07 deixou de linkar (`undefined reference to fila_frente`). O Romário resolveu no Makefile principal, acrescentando `src/fila.c` aos pré-requisitos do alvo da M07, sem alterar o `Makefile.incremental` do professor.
+  - Durante a implementação, o Romário corrigiu dois erros: `player_proxima` usava `fila_desenfileirar` (retirava a música) e passou a usar `fila_frente`; e a falha de `fila_criar` não liberava as duas pilhas.
+  - Ao compilar a demonstração com `src/musica.c`, o `-Wextra` mostra dois avisos `unused parameter` em `musica_t` (função não usada, anterior à M09). Não afetam o resultado, e por enquanto não alteramos o arquivo.
+  - A falha do `malloc` do próprio `t_player` não é simulada; no código, `player_criar` devolve `NULL` antes de qualquer outra alocação.
+- Evidências de testes:
+  - `make test_m09` → `M09: testes aprovados.` (código 0).
+  - `make test_missoes` roda M02 a M09 e todas passam (código 0).
+  - `tests/test_player_falha.c` → `test_player_falha: OK` (código 0).
+  - Com `-fsanitize=address,undefined`, `test_m09.c`, `test_player_falha.c` e `tests/demo_m09.c` passam sem nenhum erro de memória.
+  - A demonstração mostra o roteiro do enunciado com os retornos 1, 1, 1, 1, 1, 1, 0. Detalhes no relatório de testes (T40 a T48).
+- Reflexão:
+  - **Como a ordem das operações preserva o estado se a alocação falhar?** Em `player_proximo`, a única etapa que pode falhar é empilhar a música atual no histórico, dentro de `player_reproduzir`. Ela vem **antes** de retirar a música da fila. Se falhar, nada foi retirado nem alterado, e a música continua na frente; retirar depois não aloca e não falha. Na ordem inversa (retirar e depois reproduzir), uma falha faria a música sair da fila sem ser tocada e se perderia. É o mesmo princípio de `anterior` e `avançar` na M07: primeiro consultar, depois efetivar.
+  - **Por que avançar no histórico não é consumir a fila?** São mecanismos diferentes: `avançar` desfaz um `anterior` (anda na pilha do avanço), e `próximo` toca o que o usuário pediu para tocar em seguida (anda na fila). No exemplo do enunciado, depois do segundo `próximo` o avanço fica vazio, e o `avançar` falha mesmo que a fila tivesse músicas.
+  - **Por que `player_proximo` custa O(k + 1)?** Consultar e retirar da fila custam O(1), mas, se a música da frente é diferente da atual, `player_reproduzir` esvazia o avanço, que tem k entradas, uma a uma (a pilha só permite desempilhar um elemento por vez).
+  - **Por que o player não libera as músicas?** Porque elas pertencem à biblioteca; se o player as liberasse, a biblioteca ficaria com ponteiros inválidos ou as liberaria de novo, e uma música presente várias vezes na fila seria liberada mais de uma vez. A demonstração confirma que a biblioteca libera cada música uma única vez.
+- Próxima ação: A próxima missão (persistência em arquivos), quando o professor liberar o pacote.
