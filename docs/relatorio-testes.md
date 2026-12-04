@@ -625,7 +625,7 @@ codigo: 0
 Compilou sem avisos. Na regressão, o teste da M07 também passa (`M07: todos os testes passaram.`), porque o Makefile principal acrescenta `src/fila.c` ao seu alvo, como descrito acima.
 
 ### Memória (M09)
-- Compilador: gcc 14.2.0 (Debian). Ferramenta: AddressSanitizer e UBSan (o ASan inclui o LeakSanitizer).
+- Compiladores: gcc 14.2.0 (Debian, Romário) e gcc 15.2.0 (Ubuntu, via WSL, João). Ferramenta: AddressSanitizer e UBSan (o ASan inclui o LeakSanitizer).
 - Nos testes temporários, criar e destruir o player com a fila cheia não gerou vazamento nem acesso inválido. As músicas continuaram intactas depois de `player_destruir` (`a.id == 1`, etc.).
 - Com o `player_proximo` real, `test_m09` e `test_player_falha` passam com `-fsanitize=address,undefined`, sem nenhum erro de memória (no ambiente do João: gcc 15.2.0, Ubuntu, via WSL); comandos abaixo.
 
