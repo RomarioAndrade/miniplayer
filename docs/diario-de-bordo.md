@@ -181,7 +181,6 @@ s
   - **Qual o custo da otimização?** Um ponteiro a mais por lista e a obrigação de manter o `fim` correto em todas as mutações; em troca, a interface pública da LSE não mudou e o enfileirar ficou O(1).
 - Próxima ação: marcar o `CHECKLIST.md` da M08, atualizar o `README.md` e fazer o commit final da missão. Depois, M09 (integração da fila com o player).
 
-INÍCIO (não copie esta linha)
 ## Missão M09 — 02/12 a 04/12
 - Integrantes e papéis: João Guilherme Martins (Tester), Romário Andrade (Desenvolvedor)
 - Objetivo: integrar a fila FIFO da M08 ao controlador `player` da M07, com `player_enfileirar`, `player_proxima` e `player_proximo`, sem quebrar as operações anteriores e sem o player liberar músicas (a biblioteca continua dona delas).
