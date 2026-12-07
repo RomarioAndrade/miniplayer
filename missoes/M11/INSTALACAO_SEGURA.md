@@ -1,0 +1,2 @@
+# Instalação segura
+Na raiz do projeto, faça checkpoint (`git add -A` e `git commit -m "checkpoint antes da M11"`), depois `unzip -n MiniPlayer_M11_Incremental.zip -d .`. O pacote contém somente missoes/M11. Execute `make test_m11`; se necessário use `make -f missoes/M11/Makefile.incremental test_m11`. Não execute simultaneamente os dois alvos M11, pois usam o mesmo arquivo temporário em build/. Não substitua fontes nem Makefile principal pelo kit. Revise a integração do alvo da aplicação.

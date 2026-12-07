@@ -1,0 +1,14 @@
+M11_CFLAGS := -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude
+M11_SRC := missoes/M11/test_m11.c src/player.c src/pilha.c src/fila.c src/lse.c src/musica.c src/persistencia.c
+M11_HDR := $(wildcard include/*.h)
+TESTES_MISSOES += test_m11
+.PHONY: test_m11 test_m11_san
+build/test_m11_incremental: $(M11_SRC) $(M11_HDR)
+	@mkdir -p build
+	$(CC) $(M11_CFLAGS) $(CFLAGS) $(M11_SRC) $(LDFLAGS) -o $@
+test_m11: build/test_m11_incremental
+	./build/test_m11_incremental
+test_m11_san:
+	@mkdir -p build
+	$(CC) $(M11_CFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer $(M11_SRC) $(LDFLAGS) -o build/test_m11_san
+	ASAN_OPTIONS=detect_leaks=1 ./build/test_m11_san
