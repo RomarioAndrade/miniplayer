@@ -593,3 +593,92 @@ Os testes do kit não simulam falha de alocação. `tests/test_player_falha.c` s
 | `player_destruir` | O(h + a + q) | h histórico, a avanço, q fila: cada nó é liberado, e as músicas não são tocadas |
 
 Os custos assumem alocação em tempo constante.
+
+## M10 — Persistência da biblioteca
+
+O módulo `persistencia` (`include/persistencia.h` e `src/persistencia.c`) salva a biblioteca em um arquivo texto e a reconstrói em outra execução. **Só a biblioteca é persistida**: a fila, o histórico e a música atual do player não vão para o arquivo. Nada de ponteiros, nós ou imagens binárias de `struct` é gravado: o arquivo guarda apenas os dados de cada música.
+
+### Onde o módulo se encaixa
+```
+aplicação / demonstração
+        |
+        v
+  persistencia  ----> lse     (lse_criar, lse_percorrer, lse_inserir_fim, lse_destruir)
+        |
+        +-----------> musica  (t_musica, musica_criar, musica_destruir)
+```
+O módulo só usa as interfaces públicas da LSE e de `musica.h`; não conhece `t_elem` nem os campos privados da lista. O player, a pilha e a fila não participam da persistência. `include/lse.h` e `include/player.h` não mudaram.
+
+### Formato do arquivo
+Uma música por linha, na ordem da lista, com quatro campos separados por `;`:
+```
+1;Aquarela;Toquinho;240
+2;Asa Branca;Luiz Gonzaga;180
+```
+- **id**: inteiro decimal dentro do intervalo de `int`; pode ser negativo. Ao carregar, o sinal `+` também é aceito.
+- **título** e **artista**: de 1 a 79 bytes, sem `;`, CR, LF nem NUL. O limite de 79 existe porque `t_musica` guarda cada texto em um vetor de 80 bytes, com o `'\0'` no final. Nada é truncado.
+- **duração**: inteiro decimal em segundos, não negativo.
+- Ao salvar, cada linha termina em LF. Ao carregar, também são aceitos CRLF e a última linha sem quebra.
+- Lista vazia vira um arquivo de **zero bytes**, e um arquivo de zero bytes vira lista vazia. Não há cabeçalho.
+- Ordem e duplicatas são preservadas. Não há exigência de IDs únicos nesta missão.
+
+Limites do formato: não existe escape, então um título com `;` ou com quebra de linha **não pode ser salvo**. Os limites contam bytes, não caracteres. Um registro válido ocupa, no máximo, 11 + 1 + 79 + 1 + 79 + 1 + 11 = 183 bytes, mais o CR de uma linha CRLF, o que cabe com folga no buffer de 256 bytes do carregar.
+
+### Salvar (Etapa A): dois percursos e um contexto privado
+`lse_percorrer` chama o callback só com a carga, sem argumento extra. Por isso o arquivo e o indicador de erro ficam em duas variáveis `static` do `persistencia.c` (`ctx_arquivo` e `ctx_erro`). Essa solução é **sequencial, não reentrante e não thread-safe**, e o contexto é reinicializado a cada chamada de `biblioteca_salvar`.
+
+`biblioteca_salvar` faz, nesta ordem:
+1. Rejeita lista `NULL`, caminho `NULL` e caminho vazio.
+2. **Percurso de validação** (`validar`): confere todas as músicas (carga não nula, duração não negativa, título e artista válidos) **antes de abrir o arquivo**.
+3. Abre o arquivo com `"w"`.
+4. **Percurso de gravação** (`gravar`): um `fprintf` por música; depois do primeiro erro, não escreve mais.
+5. Fecha com `fclose` e confere o retorno. Devolve `1` só se nenhuma escrita e o fechamento tiveram sucesso.
+
+A validação vem antes do `fopen` porque o modo `"w"` apaga o conteúdo do arquivo. Se um registro inválido fosse descoberto durante a gravação, o arquivo antigo já teria sido destruído. Com a validação antes, um registro inválido faz a função devolver `0` **sem tocar no arquivo**. Um erro de E/S no meio da gravação (disco cheio, por exemplo) pode deixar o arquivo parcial; a substituição atômica (gravar em arquivo temporário e renomear) seria uma extensão opcional, que não fizemos.
+
+### Carregar (Etapa B): linha, campos, números, música
+Para cada linha do arquivo, `biblioteca_carregar` faz:
+1. **`ler_linha`**: lê byte a byte com `fgetc` num buffer de 256 bytes. Rejeita linha com 256 bytes ou mais (sem contar o LF) e **NUL embutido** (que o `fgets` não permitiria detectar). Descarta o CR final, o que aceita CRLF, e aceita a última linha sem LF. Depois do laço, confere `ferror`.
+2. **`separar_campos`**: troca cada `;` por `'\0'` e exige exatamente 4 campos. Campos vazios são preservados (viram strings vazias) e rejeitados nas etapas seguintes.
+3. **`ler_int`** (id e duração): sinal opcional seguido de dígitos, sem espaços; `strtol` com `errno` zerado antes, verificação de `ERANGE`, consumo integral do texto e verificação do intervalo de `int`.
+4. **`campo_valido`** (título e artista): a mesma função usada no salvar, para que as regras valham nos dois sentidos. A duração precisa ser não negativa.
+5. **`musica_criar`**, só depois de tudo validado, e **`lse_inserir_fim`**, que preserva a ordem do arquivo e custa O(1) (ponteiro `fim` da M08).
+
+### Limpeza em caso de erro
+| Situação | O que o código faz |
+|---|---|
+| `fopen` falha | devolve `NULL` (nada foi alocado) |
+| `lse_criar` falha | `fclose` e devolve `NULL` |
+| linha inválida, linha longa, NUL embutido ou erro de leitura | marca o erro e para de ler |
+| `musica_criar` falha | marca o erro e para de ler |
+| `lse_inserir_fim` falha | `musica_destruir` na música (ela ainda não pertence à lista), marca o erro e para |
+| `fclose` falha | marca o erro |
+| qualquer erro marcado | `lse_destruir(biblioteca, musica_destruir)` libera a lista parcial e as músicas já inseridas; devolve `NULL` |
+
+O arquivo é fechado em todos os caminhos depois do `fopen`.
+
+### Propriedade das músicas
+`biblioteca_carregar` devolve uma lista **proprietária**: quem a recebe a destrói com `lse_destruir(lista, musica_destruir)`. `biblioteca_salvar` só lê a lista e não altera a lista nem as músicas. O player continua guardando apenas referências às músicas da biblioteca.
+
+### Troca da biblioteca na aplicação (`tests/demo_m10.c`)
+Para substituir a biblioteca em uso por uma carregada de arquivo:
+1. Carregar a **nova** biblioteca antes de mexer na antiga. Se falhar, biblioteca e player antigos ficam intactos.
+2. Criar o **novo player vazio** antes de descartar o antigo. Se falhar, destruir a nova lista e preservar tudo o que era antigo.
+3. Destruir o **player antigo** antes de liberar as músicas da biblioteca antiga: assim nenhuma referência do player sobrevive à música.
+4. Só então destruir a biblioteca antiga e adotar a nova biblioteca e o novo player.
+
+Ao sair, a aplicação salva a biblioteca (tratando o retorno), destrói o player e depois a biblioteca.
+
+### Invariantes
+- Depois de um `biblioteca_carregar` bem-sucedido, a lista tem as músicas na ordem do arquivo, e todas são válidas pelas regras do formato.
+- Depois de um `biblioteca_carregar` com erro, nada vaza: não há lista, música nem arquivo aberto sobrando.
+- `biblioteca_salvar` não altera a lista nem as músicas, e não abre o arquivo se houver um registro inválido.
+- Nenhuma estrutura do player ou da fila é persistida.
+
+### Complexidade
+| Operação | Tempo | Memória auxiliar | Motivo |
+|---|---|---|---|
+| `biblioteca_salvar` | O(n) | O(1) | dois percursos e um `fprintf` por música, com registros de tamanho limitado |
+| `biblioteca_carregar` | O(n) | O(1) além da lista carregada | cada linha cabe no buffer de 256 bytes; inserção no fim O(1) (M08) |
+
+Os custos tratam n músicas de tamanho limitado e assumem alocação em tempo constante.
