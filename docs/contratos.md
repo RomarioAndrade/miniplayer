@@ -367,3 +367,35 @@ O `player` da M07 ganhou uma terceira estrutura privada, `t_fila *reproducao`, c
 - A API do player não tem exclusão de músicas da biblioteca: quem excluir uma música ainda referenciada pelo player deixa uma referência pendente. A exclusão segura continua fora do escopo.
 - Os testes do kit não simulam falha de alocação; a ordem das operações em `player_proximo` e os casos de falha são verificados em `tests/test_player_falha.c`, com pilha e fila falsas.
 - A persistência em arquivos é a próxima missão.
+
+## M10 — Contratos da persistência da biblioteca
+
+O módulo `persistencia` (`include/persistencia.h`, `src/persistencia.c`) grava a biblioteca em arquivo texto e a reconstrói em outra execução. O formato é uma música por linha, `id;título;artista;duração` (detalhes em `docs/arquitetura.md`, M10). A fila, o histórico e a música atual do player não são persistidos.
+
+### `int biblioteca_salvar(const t_lse *biblioteca, const char *caminho)`
+- Pré-condições: `biblioteca` é uma lista válida cujas cargas são `t_musica` não nulas; `caminho` é uma string C não vazia.
+- Pós-condições: em sucesso, o arquivo contém uma linha por música, na ordem da lista, com LF no fim de cada linha; lista vazia gera arquivo de zero bytes; o conteúdo anterior do arquivo é substituído. A lista e as músicas **não são modificadas**.
+- Retorno: `1` se todas as escritas e o `fclose` tiverem sucesso; `0` com `biblioteca == NULL`, `caminho == NULL`, caminho vazio, registro inválido (carga `NULL`, duração negativa, título ou artista vazio, com mais de 79 bytes, sem `'\0'` no vetor ou contendo `;`, CR ou LF), falha ao abrir o arquivo ou erro de escrita ou de fechamento.
+- Registro inválido: todos os registros são validados **antes** de abrir o arquivo com `"w"`; por isso, nesse caso a função devolve `0` sem tocar no arquivo existente.
+- Erro de E/S: um erro durante a gravação ou no `fclose` devolve `0` e pode deixar o arquivo parcial (a substituição atômica é uma extensão opcional, não implementada).
+- Memória: não aloca; o `FILE *` aberto é sempre fechado. O contexto do percurso (arquivo e indicador de erro) é privado e estático: a função é sequencial, não reentrante e não thread-safe.
+- Complexidade: O(n) no tempo (dois percursos), com n músicas de tamanho limitado; O(1) de memória auxiliar.
+- Delegação: `lse_percorrer` (validação e gravação).
+- Testes: T49, T50, T51, T54, T56.
+
+### `t_lse *biblioteca_carregar(const char *caminho)`
+- Pré-condições: `caminho` é uma string C não vazia.
+- Pós-condições: em sucesso, devolve uma **nova** lista com as músicas na ordem do arquivo, incluindo duplicatas; arquivo de zero bytes devolve lista vazia. Nenhuma outra biblioteca é alterada. Em erro, o arquivo é fechado e a lista parcial é destruída, com todas as músicas já criadas (`musica_destruir`).
+- Retorno: a nova lista, ou `NULL` com `caminho == NULL`, caminho vazio, arquivo inexistente ou ilegível, linha inválida, erro de leitura (`ferror`), falha de alocação ou falha em `fclose`. Linha inválida significa: linha vazia; campos ausentes ou extras; id ou duração que não seja inteiro decimal (sinal opcional, dígitos, sem espaços), com texto sobrando ou fora do intervalo de `int`; duração negativa; título ou artista vazio ou com mais de 79 bytes; CR no meio de um campo; NUL embutido; linha com 256 bytes ou mais (sem contar o LF).
+- Formatos aceitos: LF e CRLF como fim de linha, e a última linha sem quebra.
+- Propriedade: o chamador passa a ser dono da lista e das músicas, e deve destruí-la com `lse_destruir(lista, musica_destruir)`. A aplicação carrega a nova biblioteca **antes** de substituir a antiga.
+- Memória: usa um buffer local de 256 bytes; aloca as músicas com `musica_criar` e os nós com `lse_inserir_fim`. Se a inserção falhar, destrói a música ainda não inserida.
+- Complexidade: O(n) no tempo, com n músicas de tamanho limitado (a inserção no fim é O(1), M08); O(1) de memória auxiliar além da lista carregada.
+- Delegação: `lse_criar`, `lse_inserir_fim`, `musica_criar`, `musica_destruir` e `lse_destruir`.
+- Testes: T52, T53, T54, T56.
+
+### Observações
+- Os contratos anteriores (LSE, pilha, fila e player) **não mudaram** nesta missão. O player não conhece a persistência: quem troca a biblioteca é a aplicação, e a ordem é carregar a nova, preparar um player vazio, destruir o player antigo e só então destruir a biblioteca antiga.
+- Não há escape no formato: título ou artista com `;`, CR ou LF **não podem ser salvos** (`biblioteca_salvar` devolve `0`). Os limites contam bytes, não caracteres.
+- Não há exigência de unicidade de IDs: duplicatas são salvas e carregadas como estão.
+- Os testes do kit (`missoes/M10/test_m10.c`) não injetam falhas de alocação nem de escrita tardia. A validação prévia, a limpeza em erro e os casos de borda são verificados em `tests/test_salvar.c` e `tests/test_carregar.c`.
