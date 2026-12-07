@@ -677,3 +677,120 @@ A última linha confirma que avançar no histórico não consome a fila. O progr
 - O stub de `player_proximo` passava o player no lugar da fila para `fila_frente` (tipos incompatíveis) e não compilava direito. Corrigido com a implementação real: consultar a frente, reproduzir e só então desenfileirar.
 - O `src/player.c` passou a depender de `src/fila.c`, o que quebraria o link do teste da M07; foi resolvido no Makefile principal, sem alterar o kit (ver "Problema encontrado: a M07 deixou de linkar").
 - Ao compilar a demonstração com `src/musica.c`, o `-Wextra` mostra dois avisos `unused parameter` em `musica_t` (função não usada, anterior à M09). Não afetam o resultado, e por enquanto o arquivo não foi alterado.
+
+## M10 — Persistência da biblioteca
+| ID | Missão | Função/contrato | Entrada/cenário | Resultado esperado | Resultado obtido | Status |
+|---|---|---|---|---|---|---|
+| T49 | M10 | biblioteca_salvar | `test_salvar`: lista vazia sobre arquivo com conteúdo; 4 músicas com duplicata, id negativo e duração 0; sobrescrita de arquivo existente | arquivo de zero bytes; uma linha `id;título;artista;duração` por música, na ordem, com LF; conteúdo antigo substituído; lista inalterada (4 músicas) | igual ao esperado (também com ASan e UBSan) | aprovado |
+| T50 | M10 | biblioteca_salvar (registro inválido) | `test_salvar`: título `A;B`, título vazio, título com LF, título com CR, artista vazio, duração -1 e título de 80 bytes sem `'\0'`, sobre um arquivo com `preservar` | devolve `0` e o arquivo existente continua intacto (valida antes de abrir com `"w"`) | igual ao esperado em todos os 7 casos (também com ASan) | aprovado |
+| T51 | M10 | biblioteca_salvar (limites) | `test_salvar`: título de 79 bytes; lista `NULL`, caminho `NULL`, caminho vazio e pasta inexistente | 79 bytes é aceito (arquivo de 86 bytes); os quatro casos de argumento inválido devolvem `0` | igual ao esperado | aprovado |
+| T52 | M10 | biblioteca_carregar (arquivos válidos) | `test_carregar`: arquivo vazio; LF; CRLF e última linha sem quebra; `INT_MIN`, `INT_MAX`, id negativo e sinal `+`; campos de 79 bytes; ida e volta (salvar e carregar) | lista com as músicas esperadas, na mesma ordem, com duplicatas e campos iguais | igual ao esperado (também com ASan e UBSan) | aprovado |
+| T53 | M10 | biblioteca_carregar (arquivos inválidos) | `test_carregar`: 27 linhas inválidas (vazia, campos ausentes ou extras, espaços, sinais, hexadecimal, `1.5`, duração negativa, fora do intervalo de `int`, estouro de `long`, CR no meio, 2ª linha inválida), título de 80 bytes, linha de 300 bytes, NUL embutido, argumentos `NULL` e vazio, pasta inexistente, diretório e arquivo inexistente | devolve `NULL` em todos, sem vazamento (a lista parcial é destruída) | igual ao esperado (também com ASan e UBSan) | aprovado |
+| T54 | M10 | kit do professor | `make test_m10` | `M10: testes passaram` | antes: falhava em `test_m10.c:26` (o `carregar` ainda era stub); depois: `M10: testes passaram`, código 0 (também com ASan) | aprovado |
+| T55 | M02 a M10 | regressão | `make test_missoes` | as missões anteriores continuam passando | M02 a M10 passam (código 0) | aprovado |
+| T56 | M10 | demonstração em duas execuções | `tests/demo_m10.c`: `salvar` numa execução e `carregar` em outra, com troca de biblioteca | salva 3 músicas; a troca com arquivo inexistente devolve `0` e preserva a antiga; a troca com o arquivo salvo devolve `1` e carrega as 3 músicas; player novo sem música atual | igual ao esperado; com ASan e UBSan, sem mensagens (código 0) | aprovado |
+
+### Antes da implementação do carregar
+Com o `biblioteca_salvar` implementado e o `biblioteca_carregar` ainda como stub (devolvia `NULL`), o teste do kit falhava onde se esperava:
+```
+$ make test_m10; echo "codigo: $?"
+(...)
+./build/test_m10_incremental
+test_m10_incremental: missoes/M10/test_m10.c:26: main: Assertion `r && lse_tamanho(r)==0' failed.
+make: *** [missoes/M10/Makefile.incremental:8: test_m10] Aborted
+codigo: 2
+```
+A linha 26 é a que carrega o arquivo vazio salvo. Enquanto isso, o `salvar` foi validado pelo teste próprio, que não depende do `carregar`.
+
+### Teste próprio do salvar
+`tests/test_salvar.c` confere o **conteúdo exato** do arquivo, lido de volta com `fopen`/`fread`, sem usar o `carregar`. Casos: `biblioteca_vazia`, `ordem_formato_e_duplicatas`, `sobrescreve_arquivo_existente`, `registro_invalido_preserva_arquivo`, `limite_de_79_bytes` e `argumentos_invalidos`.
+```
+$ mkdir -p build
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude tests/test_salvar.c src/persistencia.c src/lse.c src/musica.c -o build/test_salvar && ./build/test_salvar; echo "codigo: $?"
+test_salvar: OK
+codigo: 0
+```
+
+### Teste próprio do carregar
+`tests/test_carregar.c` (Romário) cobre arquivos válidos e inválidos, entre eles o limite de 79 e de 80 bytes, a linha longa, o NUL embutido, o diretório no lugar do arquivo e a ida e volta com o `salvar`.
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude tests/test_carregar.c src/persistencia.c src/lse.c src/musica.c -o build/test_carregar && ./build/test_carregar; echo "codigo: $?"
+test_carregar: OK
+codigo: 0
+```
+
+### Depois da implementação
+Com o `carregar` implementado, o teste do kit e a regressão passaram:
+```
+$ make test_m10; echo "codigo: $?"
+(...)
+./build/test_m10_incremental
+M10: testes passaram
+codigo: 0
+$ make test_missoes; echo "codigo: $?"
+(...) M02 a M10 passam
+./build/test_m10_incremental
+M10: testes passaram
+codigo: 0
+```
+Os únicos avisos de compilação são os dois `unused parameter` em `musica_t` (`src/musica.c`, uma função sem uso, anterior à M09). `src/persistencia.c` compila sem avisos.
+
+### Memória (M10)
+- Compilador: gcc 15.2.0 (Ubuntu, via WSL, ambiente do João). Ferramenta: AddressSanitizer e UBSan (o ASan inclui o LeakSanitizer).
+- Os quatro programas abaixo passam com `-fsanitize=address,undefined`, sem nenhum erro de memória e sem vazamento (o valgrind não está instalado neste ambiente). O `test_carregar` exercita os caminhos de erro, que destroem a lista parcial.
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined missoes/M10/test_m10.c src/persistencia.c src/lse.c src/musica.c -o build/test_m10_asan && ./build/test_m10_asan; echo "codigo: $?"
+M10: testes passaram
+codigo: 0
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined tests/test_carregar.c src/persistencia.c src/lse.c src/musica.c -o build/test_carregar_asan && ./build/test_carregar_asan; echo "codigo: $?"
+test_carregar: OK
+codigo: 0
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined tests/test_salvar.c src/persistencia.c src/lse.c src/musica.c -o build/test_salvar_asan && ./build/test_salvar_asan; echo "codigo: $?"
+test_salvar: OK
+codigo: 0
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined tests/demo_m10.c src/musica.c src/lse.c src/pilha.c src/fila.c src/player.c src/persistencia.c -o build/demo_m10_asan && ./build/demo_m10_asan salvar > /dev/null; ./build/demo_m10_asan carregar > /dev/null; echo "codigo: $?"
+codigo: 0
+```
+
+### Demonstração em duas execuções
+`tests/demo_m10.c` mostra a persistência com uma biblioteca de verdade (uma LSE que possui as músicas) e um player que guarda só referências. O programa recebe `salvar` ou `carregar`, e cada modo é uma execução separada.
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude tests/demo_m10.c src/musica.c src/lse.c src/pilha.c src/fila.c src/player.c src/persistencia.c -o build/demo_m10
+$ ./build/demo_m10 salvar; echo "codigo: $?"
+$ cat build/biblioteca_demo.txt
+$ ./build/demo_m10 carregar; echo "codigo: $?"
+```
+| Execução | Ação | Retorno | Resultado |
+|---|---|---|---|
+| 1 (`salvar`) | `biblioteca_salvar` de 3 músicas | 1 | arquivo com 3 linhas; player e biblioteca destruídos (o player primeiro) |
+| 2 (`carregar`) | trocar com arquivo inexistente | 0 | a biblioteca antiga (1 música) e o player foram preservados |
+| 2 (`carregar`) | trocar com o arquivo salvo | 1 | 3 músicas carregadas, na mesma ordem; player novo sem música atual |
+| 2 (`carregar`) | salvar ao sair | 1 | player destruído antes da biblioteca; `codigo: 0` |
+
+O conteúdo do arquivo é `1;Aquarela;Toquinho;240`, `2;Asa Branca;Luiz Gonzaga;180` e `3;Garota de Ipanema;Tom Jobim;200`, uma música por linha. Com `-fsanitize=address,undefined` a saída é a mesma, sem mensagens do ASan e com `codigo: 0` (T56). Ao compilar junto com `src/musica.c`, o `-Wextra` mostra os dois avisos de `musica_t`, que não afetam o resultado.
+
+### Casos-limite cobertos
+- Lista vazia: `salvar` gera arquivo de zero bytes, e `carregar` de um arquivo de zero bytes devolve lista vazia (T49, T52, T54).
+- Ordem e duplicatas preservadas; id negativo e duração 0 (T49, T52).
+- Campos de 79 bytes (aceitos) e de 80 bytes (rejeitados, sem truncar) (T51, T52, T53).
+- `INT_MIN`, `INT_MAX`, sinal `+`, valores fora do intervalo, estouro de `long`, hexadecimal, número decimal e espaços (T52, T53).
+- Fim de linha LF, CRLF, última linha sem quebra e CR sobrando (T52, T53).
+- Linha vazia, campos ausentes ou extras, campos de texto vazios e duração negativa (T53, T54).
+- Linha longa (300 bytes) e NUL embutido em duas posições (T53, T54).
+- Registro inválido no `salvar` preserva o arquivo existente (T50, T54).
+- Argumentos `NULL` ou vazios, pasta inexistente, diretório no lugar do arquivo e arquivo inexistente (T51, T53, T54).
+- Ida e volta: o que o `salvar` grava, o `carregar` reconstrói igual (T52).
+- Falha do `carregar` na segunda linha: a lista parcial é destruída (T53).
+- Troca da biblioteca com carga que falha: a antiga é preservada (T56).
+
+### O que ainda não foi testado
+- Falhas de alocação (`lse_criar`, `musica_criar`, `lse_inserir_fim`) em `biblioteca_carregar`, e falhas de escrita tardia (disco cheio) ou de `fclose` em `biblioteca_salvar`: o kit não injeta essas falhas e não fizemos dublês para elas; o tratamento está no código.
+- Lista com carga `NULL` no `salvar`: o código a trata como registro inválido (`musica_valida`), mas não há teste específico.
+- Uso concorrente: a função `biblioteca_salvar` usa contexto estático e não é thread-safe, por contrato.
+- Arquivos muito grandes (milhares de músicas) e textos com acentos (UTF-8, contados em bytes).
+- Substituição atômica do arquivo ao salvar (extensão opcional, não implementada).
+
+### Problemas encontrados
+- Com o `salvar` pronto e o `carregar` ainda como stub, `make test_m10` falhava em `test_m10.c:26`; era esperado e passou quando o `carregar` foi implementado.
+- Os dois avisos `unused parameter` de `musica_t` continuam ao compilar `src/musica.c` com `-Wextra`; é uma função sem uso, anterior à M09, e preferimos não alterá-la sem o acordo da dupla.
+- Os testes do kit não cobrem falhas de alocação nem de escrita tardia (ver o item anterior).
