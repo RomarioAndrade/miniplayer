@@ -6,8 +6,8 @@ APP = $(BUILD)/miniplayer
 all: $(APP)
 $(BUILD):
 	mkdir -p $(BUILD)
-$(APP): src/main.c src/miniplayer.c include/miniplayer.h | $(BUILD)
-	$(CC) $(CFLAGS) src/main.c src/miniplayer.c -o $@
+$(APP): $(wildcard src/*.c) $(wildcard include/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@
 $(BUILD)/test_musica: tests/test_musica.c src/musica.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -o $@
 $(BUILD)/test_pilha: tests/test_pilha.c src/pilha.c src/lse.c include/pilha.h include/lse.h | $(BUILD)
