@@ -69,7 +69,11 @@ static int cmd_ajuda(t_miniplayer *app, const char *args);
 static int cmd_sair(t_miniplayer *app, const char *args)
 {
     (void)app;
-    (void)args;
+    if (*args != '\0')
+    {
+        puts("uso: sair");
+        return MP_ERRO;
+    }
     puts("Encerrando.");
     return MP_SAIR;
 }
@@ -347,7 +351,11 @@ static const size_t qtd_comandos = sizeof comandos / sizeof *comandos;
 static int cmd_ajuda(t_miniplayer *app, const char *args)
 {
     (void)app;
-    (void)args;
+    if (*args != '\0')
+    {
+        puts("uso: ajuda");
+        return MP_ERRO;
+    }
     puts("Comandos:");
     for (size_t i = 0; i < qtd_comandos; i++)
     {
