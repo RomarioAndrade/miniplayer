@@ -7,6 +7,7 @@
 #include <string.h>
 #include "lse.h"
 #include "musica.h"
+#include "persistencia.h"
 #include "player.h"
 
 #define TAM_ENTRADA 256 /* uma linha de comando tem no maximo 254 caracteres */
@@ -326,8 +327,249 @@ static int cmd_localizar(t_miniplayer *app, const char *args)
     return MP_OK;
 }
 /* ------------------------ Comandos do player (Romário) ------------------------ */
+static int cmd_selecionar(t_miniplayer *app, const char *args)
+{
+    if (*args == '\0')
+    {
+        puts("uso: selecionar <id>");
+        return MP_ERRO;
+    }
+    char copia[TAM_ENTRADA];
+    if (strlen(args) >= sizeof copia)
+    {
+        puts("erro: entrada longa demais.");
+        return MP_ERRO;
+    }
+    strcpy(copia, args);
+    char *texto = aparar(copia);
+
+    int id;
+    if (!ler_inteiro(texto, &id))
+    {
+        printf("erro: id inválido '%s' (use um inteiro decimal).\n", texto);
+        return MP_ERRO;
+    }
+
+    t_musica *m = buscar_por_id(app, id);
+    if (m == NULL)
+    {
+        printf("Nenhuma música com id %d.\n", id);
+        return MP_ERRO;
+    }
+    if (!player_reproduzir(app->player, m))
+    {
+        puts("erro: memória insuficiente. Nada foi selecionado.");
+        return MP_ERRO;
+    }
+    printf("Tocando: [id %d] %s - %s (%d s).\n", m->id, m->titulo, m->artista, m->duracao);
+    return MP_OK;
+}
+
+static int cmd_atual(t_miniplayer *app, const char *args)
+{
+    if (*args != '\0')
+    {
+        puts("uso: atual");
+        return MP_ERRO;
+    }
+    t_musica *m = player_atual(app->player);
+    if (m == NULL)
+    {
+        puts("Nenhuma música em reprodução.");
+        return MP_ERRO;
+    }
+    printf("Atual: [id %d] %s - %s (%d s).\n", m->id, m->titulo, m->artista, m->duracao);
+    return MP_OK;
+}
+
+static int cmd_enfileirar(t_miniplayer *app, const char *args){
+    if (*args == '\0')
+    {
+        puts("uso: enfileirar <id>");
+        return MP_ERRO;
+    }
+    char copia[TAM_ENTRADA];
+    if (strlen(args) >= sizeof copia)
+    {
+        puts("erro: entrada longa demais.");
+        return MP_ERRO;
+    }
+    strcpy(copia, args);
+    char *texto = aparar(copia);
+
+    int id;
+    if (!ler_inteiro(texto, &id))
+    {
+        printf("erro: id inválido '%s' (use um inteiro decimal).\n", texto);
+        return MP_ERRO;
+    }
+
+    t_musica *m = buscar_por_id(app, id);
+    if (m == NULL)
+    {
+        printf("Nenhuma música com id %d.\n", id);
+        return MP_ERRO;
+    }
+    if (!player_enfileirar(app->player, m))
+    {
+        puts("erro: memória insuficiente. Nada foi enfileirado.");
+        return MP_ERRO;
+    }
+    printf("Enfileirada: [id %d] %s - %s (%d s).\n", m->id, m->titulo, m->artista, m->duracao);
+    return MP_OK;
+}
+
+/* proximo: retira a frente da fila e passa a toca-la (a atual vai para o historico) */
+static int cmd_proximo(t_miniplayer *app, const char *args){
+    if (*args != '\0')
+    {
+        puts("uso: proximo");
+        return MP_ERRO;
+    }
+    /* player_proximo devolve 0 tanto com a fila vazia quanto em falha de memoria;
+       consultar a frente antes permite dar a mensagem certa para cada caso. */
+    if (player_proxima(app->player) == NULL)
+    {
+        puts("erro: fila vazia. Use 'enfileirar <id>'.");
+        return MP_ERRO;
+    }
+    if (!player_proximo(app->player))
+    {
+        puts("erro: memória insuficiente. A fila e a música atual não mudaram.");
+        return MP_ERRO;
+    }
+    t_musica *m = player_atual(app->player);
+    printf("Tocando: [id %d] %s - %s (%d s).\n", m->id, m->titulo, m->artista, m->duracao);
+    return MP_OK;
+}
+
+/* proxima: so consulta a frente da fila, sem retira-la (nao aloca, nao falha) */
+static int cmd_proxima(t_miniplayer *app, const char *args){
+    if (*args != '\0')
+    {
+        puts("uso: proxima");
+        return MP_ERRO;
+    }
+    t_musica *m = player_proxima(app->player);
+    if (m == NULL)
+    {
+        puts("Fila vazia.");
+        return MP_ERRO;
+    }
+    printf("Próxima: [id %d] %s - %s (%d s).\n", m->id, m->titulo, m->artista, m->duracao);
+    return MP_OK;
+}
+
+/* anterior: volta para a ultima musica do historico (a atual vai para o avanco) */
+static int cmd_anterior(t_miniplayer *app, const char *args){
+    if (*args != '\0')
+    {
+        puts("uso: anterior");
+        return MP_ERRO;
+    }
+    /* player_anterior devolve 0 com o historico vazio ou em falha de memoria; o historico
+       e privado do player, entao nao da para separar os casos. Nos dois, nada muda. */
+    if (!player_anterior(app->player))
+    {
+        puts("erro: não há música anterior no histórico. Nada mudou.");
+        return MP_ERRO;
+    }
+    t_musica *m = player_atual(app->player);
+    printf("Tocando: [id %d] %s - %s (%d s).\n", m->id, m->titulo, m->artista, m->duracao);
+    return MP_OK;
+}
+
+/* avancar: desfaz um "anterior". Selecionar ou consumir a fila apaga o avanco. */
+static int cmd_avancar(t_miniplayer *app, const char *args){
+    if (*args != '\0')
+    {
+        puts("uso: avancar");
+        return MP_ERRO;
+    }
+    if (!player_avancar(app->player))
+    {
+        puts("erro: não há música para avançar (só depois de 'anterior'). Nada mudou.");
+        return MP_ERRO;
+    }
+    t_musica *m = player_atual(app->player);
+    printf("Tocando: [id %d] %s - %s (%d s).\n", m->id, m->titulo, m->artista, m->duracao);
+    return MP_OK;
+}
 
 /* ---------------------- Comandos de arquivo (Romário) ---------------------- */
+
+#define ARQUIVO_PADRAO "data/biblioteca.txt"
+
+/* Caminho do arquivo: o argumento (sem espacos nas pontas) ou ARQUIVO_PADRAO se vazio.
+   Copia para 'destino' (capacidade TAM_ENTRADA). Devolve 0 se o argumento for longo demais. */
+static int ler_caminho(const char *args, char *destino)
+{
+    if (strlen(args) >= TAM_ENTRADA)
+    {
+        puts("erro: entrada longa demais.");
+        return 0;
+    }
+    char copia[TAM_ENTRADA];
+    strcpy(copia, args);
+    char *texto = aparar(copia);
+    strcpy(destino, *texto == '\0' ? ARQUIVO_PADRAO : texto);
+    return 1;
+}
+
+/* salvar [arquivo]: grava a biblioteca no formato da M10 (fila e historico nao sao salvos) */
+static int cmd_salvar(t_miniplayer *app, const char *args)
+{
+    char caminho[TAM_ENTRADA];
+    if (!ler_caminho(args, caminho))
+    {
+        return MP_ERRO;
+    }
+    /* biblioteca_salvar valida tudo antes de abrir o arquivo: em erro, o arquivo antigo fica. */
+    if (!biblioteca_salvar(app->biblioteca, caminho))
+    {
+        printf("erro: não foi possível salvar em '%s'.\n", caminho);
+        return MP_ERRO;
+    }
+    int n = lse_tamanho(app->biblioteca);
+    printf("Salvas %d música%s em '%s'.\n", n, n == 1 ? "" : "s", caminho);
+    return MP_OK;
+}
+
+/* carregar [arquivo]: troca a biblioteca pela do arquivo e recomeca com um player vazio.
+   Prepara a biblioteca nova e o player novo ANTES de mexer na sessao: se algo falhar,
+   libera so o que foi criado e a sessao atual continua intacta. */
+static int cmd_carregar(t_miniplayer *app, const char *args)
+{
+    char caminho[TAM_ENTRADA];
+    if (!ler_caminho(args, caminho))
+    {
+        return MP_ERRO;
+    }
+    t_lse *nova_biblioteca = biblioteca_carregar(caminho);
+    if (nova_biblioteca == NULL)
+    {
+        printf("erro: não foi possível carregar '%s' (arquivo ausente, inválido ou sem memória). "
+               "A sessão atual não mudou.\n", caminho);
+        return MP_ERRO;
+    }
+    t_player *novo_player = player_criar();
+    if (novo_player == NULL)
+    {
+        lse_destruir(nova_biblioteca, musica_destruir);
+        puts("erro: memória insuficiente. A sessão atual não mudou.");
+        return MP_ERRO;
+    }
+    /* Troca: o player antigo referencia musicas da biblioteca antiga, entao sai primeiro. */
+    player_destruir(app->player);
+    lse_destruir(app->biblioteca, musica_destruir);
+    app->player = novo_player;
+    app->biblioteca = nova_biblioteca;
+
+    int n = lse_tamanho(app->biblioteca);
+    printf("Carregadas %d música%s de '%s'. Reprodução, fila e histórico foram zerados.\n", n,
+           n == 1 ? "" : "s", caminho);
+    return MP_OK;
+}
 
 /* Tabela de comandos: o nome, a sintaxe e a descricao alimentam o comando "ajuda". */
 static const struct
@@ -341,7 +583,16 @@ static const struct
     {"listar", "listar", "mostra a biblioteca", cmd_listar},
     {"localizar", "localizar <id>", "mostra as músicas com esse id", cmd_localizar},
     /* Player (Romário) */
+    {"selecionar", "selecionar <id>", "seleciona uma música pelo id", cmd_selecionar},
+    {"atual", "atual", "mostra a música atual", cmd_atual},
+    {"enfileirar", "enfileirar <id>", "enfileira uma música pelo id", cmd_enfileirar},
+    {"proximo", "proximo", "tira a próxima da fila e toca", cmd_proximo},
+    {"proxima", "proxima", "mostra a próxima música da fila", cmd_proxima},
+    {"anterior", "anterior", "volta para a música anterior", cmd_anterior},
+    {"avancar", "avancar", "desfaz o último 'anterior'", cmd_avancar},
     /* Arquivo (Romário) */
+    {"salvar", "salvar [arquivo]", "grava a biblioteca (padrão: " ARQUIVO_PADRAO ")", cmd_salvar},
+    {"carregar", "carregar [arquivo]", "troca a biblioteca pela do arquivo", cmd_carregar},
     {"ajuda", "ajuda", "mostra os comandos", cmd_ajuda},
     {"sair", "sair", "encerra o programa", cmd_sair},
 };
