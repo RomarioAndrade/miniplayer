@@ -7,4 +7,4 @@
 - [x] Sanitizadores executados; resultados registrados
 - [x] Player destruído antes da biblioteca
 - [x] README e quatro documentos atualizados
-- [ ] Commit e ensaio M12
+- [x] Commit e ensaio M12
