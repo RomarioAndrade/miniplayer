@@ -399,3 +399,79 @@ O módulo `persistencia` (`include/persistencia.h`, `src/persistencia.c`) grava 
 - Não há escape no formato: título ou artista com `;`, CR ou LF **não podem ser salvos** (`biblioteca_salvar` devolve `0`). Os limites contam bytes, não caracteres.
 - Não há exigência de unicidade de IDs: duplicatas são salvas e carregadas como estão.
 - Os testes do kit (`missoes/M10/test_m10.c`) não injetam falhas de alocação nem de escrita tardia. A validação prévia, a limpeza em erro e os casos de borda são verificados em `tests/test_salvar.c` e `tests/test_carregar.c`.
+
+## M11 — Contratos da aplicação de terminal (`miniplayer`)
+
+O módulo `miniplayer` (`include/miniplayer.h`, `src/miniplayer.c`) integra a biblioteca (LSE), o player e a persistência numa aplicação de terminal. Nenhum TAD novo foi criado: a sessão guarda uma `t_lse *biblioteca`, que **possui** as músicas, e um `t_player *player`, que só as referencia. Os comandos são digitados na entrada padrão, um por linha, e a reprodução é simulada. A API pública é opaca (`typedef struct miniplayer t_miniplayer`).
+
+### Resultado de um comando
+`enum { MP_ERRO = 0, MP_OK = 1, MP_SAIR = 2 }`. Todo comando devolve um desses valores. `MP_ERRO` significa que a mensagem de erro já foi impressa e que a sessão ficou **intacta**; só `MP_SAIR` encerra o laço do terminal.
+
+### Invariantes da sessão
+- A biblioteca é a dona das músicas; o player (música atual, histórico, avanço e fila) só guarda referências a músicas que estão na biblioteca.
+- Nenhum comando remove música da biblioteca, então uma referência do player nunca fica pendente. A única operação que descarta músicas é o `carregar`, que também descarta o player antigo (ver abaixo).
+- Um comando que falha (`MP_ERRO`) não altera a biblioteca, o player nem os arquivos existentes.
+
+### `t_miniplayer *miniplayer_criar(void)`
+- Pós-condições: sessão com biblioteca vazia e player vazio.
+- Retorno: a sessão, ou `NULL` se alguma alocação falhar; nesse caso libera o que já tinha criado.
+- Testes: T57 a T66 (cada teste cria uma sessão nova).
+
+### `void miniplayer_destruir(t_miniplayer *app)`
+- Pós-condições: destrói o **player antes da biblioteca** (o player só tem referências, e a biblioteca libera as músicas com `musica_destruir`) e depois a própria sessão. Aceita `NULL`.
+- Testes: T57 a T66 e T73 (sem erros de memória nem vazamentos sob ASan).
+
+### `int miniplayer_comando(t_miniplayer *app, const char *linha)`
+- Pré-condições: `app` criado por `miniplayer_criar`; `linha` é uma string C sem o fim de linha.
+- Pós-condições: remove os espaços do início, separa o primeiro token (o nome do comando) do resto (os argumentos) e executa o comando da tabela. Linha vazia ou só com espaços é ignorada. O nome do comando diferencia maiúsculas de minúsculas.
+- Retorno: o valor do comando; `MP_OK` para linha vazia; `MP_ERRO` com `app == NULL`, `linha == NULL` ou comando desconhecido (`erro: comando desconhecido '...'. Digite 'ajuda'.`).
+- Testes: T66, T70.
+
+### `void miniplayer_executar(t_miniplayer *app)`
+- Pós-condições: repete "mostra `miniplayer> `, lê uma linha, executa" até `MP_SAIR` ou até o fim da entrada (que age como `sair`). A linha lida aceita no máximo 254 caracteres; uma linha maior é rejeitada com mensagem e o resto dela é descartado. O CR antes do LF é ignorado, então arquivos CRLF funcionam como roteiro.
+- Testes: T67 a T70 (roteiros lidos pela entrada padrão).
+
+### Regras de leitura dos argumentos
+- **Inteiros** (`ler_inteiro`): sinal opcional e dígitos decimais, sem espaços, consumindo o texto inteiro e dentro do intervalo de `int`. Rejeita `x`, `1.5`, `0x10` e `99999999999`.
+- **Id repetido:** o `cadastrar` **recusa** um id que já existe. Ids repetidos só chegam por um arquivo carregado (a M10 permite duplicatas). Nesse caso o `localizar` mostra **todas** as ocorrências com a posição e avisa que o id se repete, e **todos os comandos por id usam a primeira ocorrência** (`buscar_por_id`, que usa `lse_buscar`). É assim que se distinguem ids duplicados.
+- **Texto** (título e artista): de 1 a 79 bytes, sem quebra de linha; o `;` é o separador do `cadastrar`. Texto maior é **rejeitado** com mensagem, nunca cortado.
+
+### Comandos da biblioteca
+| Comando | Retorno e efeito | Erros (todos `MP_ERRO`, sessão intacta) | Complexidade | Testes |
+|---|---|---|---|---|
+| `cadastrar id;título;artista;duração` | `MP_OK`: valida **tudo antes** de `musica_criar` e insere no fim da biblioteca; mostra a música e o total. Espaços ao redor dos campos são removidos | sem argumentos (`uso`); campos faltando ou sobrando; id inválido; título ou artista vazio, com mais de 79 bytes ou com quebra de linha; duração inválida ou negativa; id já existente; falha de alocação (a música ainda não inserida é destruída) | O(n) (busca do id) mais O(1) da inserção no fim | T57 a T60 |
+| `listar` | `MP_OK`: mostra a biblioteca na ordem, com a posição de cada música (ou `Biblioteca vazia`). Não altera nada | argumentos sobrando (`uso: listar`) | O(n) | T57 |
+| `localizar <id>` | `MP_OK`: mostra todas as músicas com o id, com a posição, e avisa quando o id aparece mais de uma vez | sem argumento; id inválido; nenhuma música com o id | O(n) | T61, T62 |
+
+### Comandos do player
+Todos usam as funções do player (M07 e M09) sem alterar seus contratos.
+| Comando | Retorno e efeito | Erros (todos `MP_ERRO`, sessão intacta) | Complexidade | Testes |
+|---|---|---|---|---|
+| `selecionar <id>` | `MP_OK`: toca a **primeira** música com o id (`player_reproduzir`); a anterior vai para o histórico e o avanço é esvaziado. Selecionar a música que já toca não muda nada (contrato da M07) | sem argumento; id inválido; id inexistente; falha de alocação | O(n) mais O(k) do avanço | T61, T64, T67 |
+| `atual` | `MP_OK`: mostra a música tocando | argumentos sobrando; nenhuma música em reprodução | O(1) | T64, T67 |
+| `enfileirar <id>` | `MP_OK`: coloca a primeira música com o id no fim da fila; a mesma música pode entrar mais de uma vez | sem argumento; id inválido ou inexistente; falha de alocação | O(n) mais O(1) | T64, T67 |
+| `proximo` | `MP_OK`: retira a frente da fila e a toca (`player_proximo`); a atual vai para o histórico | argumentos sobrando; fila vazia; falha de alocação (a fila e a atual não mudam) | O(k + 1) | T64, T67 |
+| `proxima` | `MP_OK`: só mostra a frente da fila, sem retirá-la | argumentos sobrando; fila vazia | O(1) | T64, T67 |
+| `anterior` | `MP_OK`: volta para a última música do histórico; a atual vai para o avanço | argumentos sobrando; histórico vazio ou falha de alocação (o histórico é privado do player, então os dois casos não se distinguem; nada muda) | O(1) | T64, T67 |
+| `avancar` | `MP_OK`: desfaz um `anterior`; selecionar ou consumir a fila apaga o avanço | argumentos sobrando; nada para avançar | O(1) | T64, T67 |
+
+### Comandos de arquivo
+O caminho é o argumento (sem espaços nas pontas, e pode conter espaços no meio) ou, se vazio, `data/biblioteca.txt`. Um caminho com 256 bytes ou mais é rejeitado. O formato é o da M10 (uma música por linha, `id;título;artista;duração`). Fila, histórico e música atual **não são salvos**.
+| Comando | Retorno e efeito | Erros (todos `MP_ERRO`, sessão intacta) | Complexidade | Testes |
+|---|---|---|---|---|
+| `salvar [arquivo]` | `MP_OK`: grava a biblioteca com `biblioteca_salvar` (valida tudo antes de abrir o arquivo) e mostra quantas músicas salvou | caminho longo demais; `biblioteca_salvar` devolveu `0` (por exemplo, pasta inexistente); o arquivo antigo é preservado se houver registro inválido | O(n) | T64, T67, T69 |
+| `carregar [arquivo]` | `MP_OK`: troca a biblioteca pela do arquivo e recomeça com um player **novo e vazio** (reprodução, fila e histórico zerados) | caminho longo demais; arquivo ausente, inválido ou sem memória (`A sessão atual não mudou`); falha ao criar o player novo | O(n) | T61, T65, T67 a T69 |
+
+**Ordem do `carregar`** (preserva a sessão em qualquer falha): 1) `biblioteca_carregar` cria a biblioteca nova; 2) `player_criar` cria o player novo (se falhar, destrói a biblioteca nova); 3) destrói o **player antigo**; 4) destrói a **biblioteca antiga**; 5) adota a biblioteca e o player novos. Nada da sessão antiga é tocado antes de os dois objetos novos estarem prontos.
+
+### Comandos gerais
+| Comando | Retorno e efeito | Erros | Testes |
+|---|---|---|---|
+| `ajuda` | `MP_OK`: lista os comandos da tabela, com a sintaxe e a descrição | argumentos sobrando (`uso: ajuda`) | T66, T70 |
+| `sair` | `MP_SAIR`: mostra `Encerrando.` | argumentos sobrando (`uso: sair`, `MP_ERRO`; o programa **não** encerra) | T66, T70 |
+
+### Observações
+- Os contratos anteriores (música, LSE, pilha, fila, player e persistência) **não mudaram** nesta missão; a aplicação só os usa.
+- **Exclusão:** a aplicação **não oferece** comando de exclusão (o enunciado a torna opcional). Assim nenhuma música referenciada pelo player pode ser liberada. `remover`, `excluir`, `apagar` e `deletar` dão `comando desconhecido` (T63). Se um dia houver exclusão, ela terá de remover antes as referências do histórico, do avanço, da fila e da música atual.
+- **Limite do `musica_criar`:** ele copia os textos com `strcpy` e não valida o tamanho. A aplicação protege a chamada validando antes o limite de 79 bytes (T58); o contrato da função em si não foi alterado.
+- Os caminhos de falha de alocação dos comandos (`memória insuficiente`) existem no código, mas não são exercitados por teste, porque não há como forçar o `malloc` a falhar no aplicativo (ver o relatório de testes, M11).
