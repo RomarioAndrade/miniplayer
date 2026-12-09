@@ -29,6 +29,8 @@ void musica_imprimir(void *carga){
 }
 
 int musica_t(void *c,void *p){
+    (void)c;
+    (void)p;
     return 0;
 }
 
