@@ -1,0 +1,10 @@
+cadastrar 1;A;Artista A;100
+cadastrar 2;B;Artista B;200
+selecionar 1
+enfileirar 2
+carregar tests/arquivo_invalido.txt
+carregar build/nao_existe.txt
+listar
+atual
+proxima
+sair

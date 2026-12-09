@@ -1,0 +1,21 @@
+cadastrar 1;A;Artista A;100
+cadastrar 2;B;Artista B;200
+cadastrar 3;C;Artista C;300
+selecionar 1
+enfileirar 2
+enfileirar 3
+proximo
+anterior
+proxima
+avancar
+anterior
+proximo
+avancar
+proxima
+atual
+salvar build/m11_cenario.txt
+carregar build/m11_cenario.txt
+listar
+atual
+proxima
+sair

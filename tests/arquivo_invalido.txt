@@ -1,0 +1,2 @@
+1;Bom;Artista;10
+linha invalida
