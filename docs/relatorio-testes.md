@@ -794,3 +794,125 @@ O conteúdo do arquivo é `1;Aquarela;Toquinho;240`, `2;Asa Branca;Luiz Gonzaga;
 - Com o `salvar` pronto e o `carregar` ainda como stub, `make test_m10` falhava em `test_m10.c:26`; era esperado e passou quando o `carregar` foi implementado.
 - Os dois avisos `unused parameter` de `musica_t` continuam ao compilar `src/musica.c` com `-Wextra`; é uma função sem uso, anterior à M09, e preferimos não alterá-la sem o acordo da dupla.
 - Os testes do kit não cobrem falhas de alocação nem de escrita tardia (ver o item anterior).
+
+## M11 — Integração e testes finais
+| ID | Missão | Função/contrato | Entrada/cenário | Resultado esperado | Resultado obtido | Status |
+|---|---|---|---|---|---|---|
+| T57 | M11 | `cadastrar` e `listar` | `test_app_biblioteca`: `listar` com biblioteca vazia; `cadastrar 1;Aquarela;Toquinho;240`; `cadastrar 2 ; Asa Branca ; Luiz Gonzaga ; 180` (com espaços ao redor); `listar` | mensagem de biblioteca vazia; as duas músicas entram na ordem e sem os espaços das pontas; `listar` mostra as posições 1 e 2 | igual ao esperado (também com ASan e UBSan) | aprovado |
+| T58 | M11 | `cadastrar` (limite) | `test_app_biblioteca`: título de 79 bytes; título de 80 bytes; artista de 80 bytes | 79 bytes é aceito; 80 bytes é rejeitado com `muito longo`, sem cortar o texto; só a música de 79 bytes fica na biblioteca | igual ao esperado | aprovado |
+| T59 | M11 | `cadastrar` (entrada inválida) | `test_app_biblioteca`: 10 linhas ruins (sem argumentos, campos faltando, campos demais, id `x`, id `99999999999`, título vazio, artista só com espaços, duração `-5`, duração `1.5`, duração vazia) | todas devolvem erro com mensagem, e a biblioteca continua só com a música já cadastrada | igual ao esperado nas 10 linhas | aprovado |
+| T60 | M11 | `cadastrar` (id repetido) | `test_app_biblioteca`: `cadastrar 1;Aquarela;...` e depois `cadastrar 1;Outra;...` | a segunda é recusada com `já existe`; a biblioteca não muda | igual ao esperado | aprovado |
+| T61 | M11 | `localizar` (ids duplicados) | `test_app_biblioteca`: arquivo com os ids 1, 2 e 1, carregado com `carregar`; `localizar 1`, `localizar 2` e `selecionar 1` | `localizar 1` mostra as posições 1 e 3 e avisa que o id aparece 2 vezes e que a primeira é a posição 1; `localizar 2` não avisa; `selecionar 1` usa a primeira ocorrência | igual ao esperado | aprovado |
+| T62 | M11 | `localizar` (entrada inválida) | `test_app_biblioteca`: `localizar 42`, `localizar`, `localizar abc` e `localizar 5 6` | todas devolvem erro; id inexistente mostra `Nenhuma música com id 42` | igual ao esperado | aprovado |
+| T63 | M11 | exclusão não oferecida | `test_app_biblioteca`: com a música 1 tocando e enfileirada, `remover 1`, `excluir 1`, `apagar 1` e `deletar 1` | todas devolvem `comando desconhecido`; a biblioteca e a música atual continuam válidas | igual ao esperado | aprovado |
+| T64 | M11 | estruturas vazias | `test_app_biblioteca`: com o player novo, `atual`, `proxima`, `proximo`, `anterior`, `avancar`, `selecionar 1` e `enfileirar 1`; `salvar` da biblioteca vazia | os sete primeiros devolvem erro com mensagem, sem encerrar; `salvar` vazio é aceito | igual ao esperado | aprovado |
+| T65 | M11 | `carregar` inválido | `test_app_biblioteca`: duas músicas cadastradas, uma tocando e outra na fila; `carregar` de arquivo com linha inválida e de arquivo inexistente | os dois `carregar` devolvem erro (`A sessão atual não mudou`); a biblioteca, a música atual e a próxima da fila continuam como antes | igual ao esperado | aprovado |
+| T66 | M11 | interpretador de comandos | `test_app_biblioteca`: linha vazia e só com espaços; `LISTAR`; `listar extra`; `ajuda`; `ajuda x`; `sair agora`; `sair`; app `NULL` e linha `NULL` | linhas vazias são ignoradas; `LISTAR` é desconhecido; argumentos sobrando dão `uso`; `sair agora` não encerra; `sair` devolve `MP_SAIR`; entradas `NULL` devolvem erro | igual ao esperado | aprovado |
+| T67 | M11 | cenário obrigatório | `tests/roteiro_cenario_obrigatorio.txt`: A, B, C; tocar A; enfileirar B e C; `proximo`, `anterior`, `proxima`, `avancar`, `anterior`, `proximo`, `avancar`; `proxima`; `atual`; `salvar`; `carregar`; `listar`; `atual`; `proxima` | toca B, A; a próxima é C; avançar toca B; anterior toca A; próximo toca C; avançar falha; a fila fica vazia; a atual é C; salvar e carregar mantêm A, B e C na ordem; o player novo não tem música atual nem fila | igual ao esperado (também com ASan e UBSan, código 0) | aprovado |
+| T68 | M11 | arquivo inválido preserva a sessão | `tests/roteiro_arquivo_invalido.txt`: duas músicas, a 1 tocando e a 2 na fila; `carregar tests/arquivo_invalido.txt`; `carregar build/nao_existe.txt`; `listar`; `atual`; `proxima` | os dois `carregar` falham com `A sessão atual não mudou`; `listar` mostra as 2 músicas; a atual é a 1 e a próxima é a 2 | igual ao esperado (também com ASan e UBSan, código 0) | aprovado |
+| T69 | M11 | duas execuções | `tests/roteiro_execucao1.txt` (cadastra 3 músicas, toca a 1, enfileira a 2, salva e sai) e `tests/roteiro_execucao2.txt` (outra execução: `listar`, `carregar`, `listar`, `atual`, `proxima`) | a execução 2 começa com biblioteca vazia; depois do `carregar` tem as 3 músicas, na mesma ordem e com os mesmos campos; fila, histórico e música atual não foram persistidos | igual ao esperado (também com ASan e UBSan, código 0 nas duas) | aprovado |
+| T70 | M11 | entradas inválidas na aplicação | `tests/roteiro_entradas_invalidas.txt`: 17 linhas entre `cadastrar` ruins, `localizar` ruins, `listar extra`, `LISTAR`, `remover 1`, `ajuda x` e `sair agora` | uma mensagem de erro ou de uso por linha ruim, sem encerrar; o programa só termina no `sair` final, com código 0 | igual ao esperado (também com ASan e UBSan, código 0) | aprovado |
+| T71 | M11 | kit do professor | `make test_m11` e `make test_m11_san` | `M11: integracao aprovada`; o segundo sem diagnóstico do ASan e do UBSan, com `detect_leaks=1` | igual ao esperado nos dois, código 0 | aprovado |
+| T72 | M01 a M11 | regressão | `make test` e `make test_missoes` | as missões anteriores continuam passando | `test_pilha: OK`; M03 a M07 passam, M10 e M11 passam; código 0 | aprovado |
+| T73 | M11 | memória nos roteiros | aplicativo compilado com `-fsanitize=address,undefined`, executado com cada roteiro por entrada padrão | sem erros de memória e sem vazamento | código 0 nos roteiros do cenário obrigatório, do arquivo inválido e das duas execuções (também no `test_app_biblioteca`) | aprovado |
+
+### Como os testes foram executados
+A aplicação lê os comandos pela entrada padrão, então os roteiros são arquivos de texto com um comando por linha, usados com `./build/miniplayer < tests/roteiro_X.txt`. O teste próprio `tests/test_app_biblioteca.c` chama `miniplayer_comando` diretamente, captura o que o comando escreve na saída padrão e confere o conteúdo da biblioteca pelo próprio `salvar`, lendo o arquivo gerado.
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude tests/test_app_biblioteca.c src/miniplayer.c src/musica.c src/lse.c src/pilha.c src/fila.c src/player.c src/persistencia.c -o build/test_app_biblioteca && ./build/test_app_biblioteca; echo "codigo: $?"
+M11 (Joao): testes dos comandos da biblioteca e das entradas invalidas passaram.
+codigo: 0
+```
+
+### Cenário obrigatório do enunciado
+```
+$ ./build/miniplayer < tests/roteiro_cenario_obrigatorio.txt; echo "codigo: $?"
+```
+A saída mostra, na ordem: as três músicas cadastradas; `Tocando` A; B e C enfileiradas; `Tocando` B; `Tocando` A; `Próxima` C; `Tocando` B; `Tocando` A; `Tocando` C; `erro: não há música para avançar (só depois de 'anterior'). Nada mudou.`; `Fila vazia.`; `Atual` C; `Salvas 3 músicas`; `Carregadas 3 músicas ... Reprodução, fila e histórico foram zerados.`; a biblioteca com A, B e C; `Nenhuma música em reprodução.`; `Fila vazia.`; `Encerrando.`; `codigo: 0`. O arquivo salvo (`build/m11_cenario.txt`) tem `1;A;Artista A;100`, `2;B;Artista B;200` e `3;C;Artista C;300`.
+
+### Arquivo inválido preserva a sessão
+```
+$ ./build/miniplayer < tests/roteiro_arquivo_invalido.txt; echo "codigo: $?"
+```
+Depois dos dois cadastros, de `Tocando` na música 1 e de `Enfileirada` na 2, os dois `carregar` mostram `erro: não foi possível carregar '...' (arquivo ausente, inválido ou sem memória). A sessão atual não mudou.` Em seguida o `listar` mostra as 2 músicas, `Atual: [id 1]` e `Próxima: [id 2]`, e o programa encerra com `codigo: 0`. O `tests/arquivo_invalido.txt` tem uma linha válida e uma linha `linha invalida`.
+
+### Duas execuções
+```
+$ ./build/miniplayer < tests/roteiro_execucao1.txt; echo "codigo: $?"
+$ cat build/m11_duas_execucoes.txt
+1;Aquarela;Toquinho;240
+2;Asa Branca;Luiz Gonzaga;180
+3;Garota de Ipanema;Tom Jobim;200
+$ ./build/miniplayer < tests/roteiro_execucao2.txt; echo "codigo: $?"
+```
+| Execução | Comando | Resultado |
+|---|---|---|
+| 1 | `cadastrar` ×3, `selecionar 1`, `enfileirar 2`, `salvar build/m11_duas_execucoes.txt`, `sair` | `Salvas 3 músicas`; `codigo: 0` |
+| 2 | `listar` | `Biblioteca vazia.` (processo novo, sem dados) |
+| 2 | `carregar build/m11_duas_execucoes.txt` | `Carregadas 3 músicas ... Reprodução, fila e histórico foram zerados.` |
+| 2 | `listar` | as 3 músicas, na ordem 1, 2 e 3, com os mesmos campos |
+| 2 | `atual` e `proxima` | `Nenhuma música em reprodução.` e `Fila vazia.` (fila e música atual não são persistidas) |
+
+### Bateria completa (regressão, kit e sanitizadores)
+```
+$ make clean; for c in "make" "make test" "make test_missoes" "make test_m11" "make test_m11_san"; do echo "== $c"; $c > /tmp/saida_m11.tmp 2>&1; echo "codigo: $?"; grep -E "passaram|aprovada|: OK" /tmp/saida_m11.tmp; done
+== make
+codigo: 0
+== make test
+codigo: 0
+test_pilha: OK
+== make test_missoes
+codigo: 0
+M03: todos os testes passaram.
+M04: todos os testes passaram.
+M05: todos os testes passaram.
+M06: todos os testes passaram.
+M07: todos os testes passaram.
+M10: testes passaram
+M11: integracao aprovada
+== make test_m11
+codigo: 0
+M11: integracao aprovada
+== make test_m11_san
+codigo: 0
+M11: integracao aprovada
+```
+O `make test_m11_san` compila o teste do professor com ASan e UBSan e o executa com `detect_leaks=1`. Não há mais avisos de compilação: os dois `unused parameter` de `musica_t` (`src/musica.c`) foram eliminados com `(void)c;` e `(void)p;`, sem mudar o comportamento da função.
+
+### Memória (M11)
+- Compilador: gcc 15.2.0 (Ubuntu, via WSL, ambiente do João). Ferramenta: AddressSanitizer e UBSan (o ASan inclui o LeakSanitizer).
+- O aplicativo inteiro, compilado com `-fsanitize=address,undefined`, passa nos roteiros sem erro de memória e sem vazamento, e o mesmo vale para o `test_app_biblioteca`.
+```
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined src/*.c -o build/miniplayer_asan 2>&1 | grep -E "error"; for r in execucao1 execucao2; do ./build/miniplayer_asan < tests/roteiro_$r.txt > /dev/null; echo "asan $r: $?"; done
+asan execucao1: 0
+asan execucao2: 0
+$ gcc -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude -fsanitize=address,undefined tests/test_app_biblioteca.c src/miniplayer.c src/musica.c src/lse.c src/pilha.c src/fila.c src/player.c src/persistencia.c -o build/test_app_asan 2>&1 | grep -E "error"; ./build/test_app_asan; echo "asan: $?"
+M11 (Joao): testes dos comandos da biblioteca e das entradas invalidas passaram.
+asan: 0
+```
+- Ordem da destruição: tanto `miniplayer_destruir` quanto a troca dentro do `carregar` destroem o player antes da biblioteca, e os testes terminam com código 0 sob o ASan.
+
+### Casos-limite cobertos
+- Biblioteca vazia nos comandos `listar`, `localizar`, `salvar` e `carregar` de arquivo vazio (T57, T62, T64).
+- Título e artista de 79 bytes (aceitos) e de 80 bytes (rejeitados, sem truncar) (T58).
+- Id e duração fora do intervalo de `int`, número decimal, duração negativa e campos vazios (T59, T70).
+- Id repetido recusado no `cadastrar` e id repetido vindo de arquivo, com a regra da primeira ocorrência (T60, T61).
+- Estruturas vazias: sem música atual, sem fila, sem histórico e sem avanço (T64).
+- Arquivo inválido e arquivo inexistente preservam biblioteca, música atual e fila (T65, T68).
+- Comando desconhecido, maiúsculas, argumentos sobrando, linha vazia e entradas `NULL` (T66, T70).
+- Exclusão não oferecida: nenhuma música referenciada pode ser liberada (T63).
+- Persistência entre duas execuções e cenário obrigatório do enunciado (T67, T69).
+
+### O que ainda não foi testado
+- Falhas de alocação nos comandos (`selecionar`, `enfileirar`, `proximo`, `anterior`, `cadastrar`, `carregar`): não há como forçar `malloc` a falhar no aplicativo; as mensagens `memória insuficiente` estão no código, e a falha de alocação do player só é exercitada em `tests/test_player_falha.c`.
+- Linha de comando com mais de 254 caracteres: o código a rejeita em `miniplayer_executar`, mas os roteiros não têm uma linha tão longa.
+- Uso com teclado no terminal (os testes usam a entrada redirecionada de arquivos).
+- `salvar` e `carregar` sem argumento (arquivo padrão `data/biblioteca.txt`) e caminhos com espaços: ficam para o ensaio do M12.
+- `musica_criar` não valida o tamanho dos textos (usa `strcpy`): o aplicativo evita o problema validando o tamanho antes (T58), mas a função em si não foi alterada nem testada com texto maior que 79 bytes.
+
+### Problemas encontrados
+- Ao compilar o `src/miniplayer.c` com as funções novas, o `gcc` acusou `implicit declaration of function 'isdigit'` e `'isspace'`, porque faltava `#include <ctype.h>`. Foi corrigido com o `#include` e a compilação passou.
+- O `data/biblioteca.txt` (arquivo gerado pelo `salvar`) estava versionado no Git, e o `.gitignore` não o ignorava. Passou a ser ignorado e foi retirado do índice com `git rm --cached`.
+- `sair` e `ajuda` aceitavam argumentos sobrando em silêncio, ao contrário dos outros comandos. Agora mostram `uso: sair` e `uso: ajuda` (T66, T70).
+- A pasta vazia `tests/tests`, criada por engano na M10, foi removida.
+- Os dois avisos `unused parameter` de `musica_t` (`src/musica.c`) apareciam desde antes da M09. A função não é chamada em nenhum lugar; com o acordo da dupla, os parâmetros passaram a ser marcados com `(void)c;` e `(void)p;`, o que elimina os avisos sem mudar o comportamento. Depois da mudança, `make test`, `make test_missoes`, `make test_m11`, `make test_m11_san` e o teste próprio passam sem avisos.
