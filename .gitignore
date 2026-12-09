@@ -3,3 +3,4 @@ build/
 *.out
 *.swp
 .DS_Store
+data/biblioteca.txt
