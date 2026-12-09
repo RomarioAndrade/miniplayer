@@ -815,6 +815,7 @@ O conteúdo do arquivo é `1;Aquarela;Toquinho;240`, `2;Asa Branca;Luiz Gonzaga;
 | T71 | M11 | kit do professor | `make test_m11` e `make test_m11_san` | `M11: integracao aprovada`; o segundo sem diagnóstico do ASan e do UBSan, com `detect_leaks=1` | igual ao esperado nos dois, código 0 | aprovado |
 | T72 | M01 a M11 | regressão | `make test` e `make test_missoes` | as missões anteriores continuam passando | `test_pilha: OK`; M03 a M07 passam, M10 e M11 passam; código 0 | aprovado |
 | T73 | M11 | memória nos roteiros | aplicativo compilado com `-fsanitize=address,undefined`, executado com cada roteiro por entrada padrão | sem erros de memória e sem vazamento | código 0 nos roteiros do cenário obrigatório, do arquivo inválido e das duas execuções (também no `test_app_biblioteca`) | aprovado |
+| T74 | M11 | arquivo padrão, caminho com espaço, linha longa e teclado | manual: `salvar` e `carregar` sem argumento (`data/biblioteca.txt`); `salvar build/minha lista.txt` e `carregar` do mesmo caminho em outra execução; `salvar` e `carregar` com o programa rodando fora da raiz; linha de 300 caracteres; uso interativo no teclado | o arquivo padrão é criado e carregado (2 músicas); o caminho com espaço funciona; fora da raiz os dois comandos dão erro e a sessão continua; a linha longa é rejeitada com mensagem; os comandos respondem no teclado | igual ao esperado | aprovado |
 
 ### Como os testes foram executados
 A aplicação lê os comandos pela entrada padrão, então os roteiros são arquivos de texto com um comando por linha, usados com `./build/miniplayer < tests/roteiro_X.txt`. O teste próprio `tests/test_app_biblioteca.c` chama `miniplayer_comando` diretamente, captura o que o comando escreve na saída padrão e confere o conteúdo da biblioteca pelo próprio `salvar`, lendo o arquivo gerado.
@@ -902,12 +903,10 @@ asan: 0
 - Comando desconhecido, maiúsculas, argumentos sobrando, linha vazia e entradas `NULL` (T66, T70).
 - Exclusão não oferecida: nenhuma música referenciada pode ser liberada (T63).
 - Persistência entre duas execuções e cenário obrigatório do enunciado (T67, T69).
+- Arquivo padrão e caminho com espaço no `salvar` e no `carregar`, programa rodando fora da raiz do projeto, linha de comando com mais de 254 caracteres e uso interativo (T74).
 
 ### O que ainda não foi testado
-- Falhas de alocação nos comandos (`selecionar`, `enfileirar`, `proximo`, `anterior`, `cadastrar`, `carregar`): não há como forçar `malloc` a falhar no aplicativo; as mensagens `memória insuficiente` estão no código, e a falha de alocação do player só é exercitada em `tests/test_player_falha.c`.
-- Linha de comando com mais de 254 caracteres: o código a rejeita em `miniplayer_executar`, mas os roteiros não têm uma linha tão longa.
-- Uso com teclado no terminal (os testes usam a entrada redirecionada de arquivos).
-- `salvar` e `carregar` sem argumento (arquivo padrão `data/biblioteca.txt`) e caminhos com espaços: ficam para o ensaio do M12.
+- Falhas de alocação nos comandos (`selecionar`, `enfileirar`, `proximo`, `anterior`, `cadastrar`, `carregar`): não há como forçar o `malloc` a falhar no aplicativo; as mensagens `memória insuficiente` estão no código, e a falha de alocação do player só é exercitada em `tests/test_player_falha.c`.
 - `musica_criar` não valida o tamanho dos textos (usa `strcpy`): o aplicativo evita o problema validando o tamanho antes (T58), mas a função em si não foi alterada nem testada com texto maior que 79 bytes.
 
 ### Problemas encontrados
