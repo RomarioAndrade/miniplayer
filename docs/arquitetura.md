@@ -682,3 +682,103 @@ Ao sair, a aplicação salva a biblioteca (tratando o retorno), destrói o playe
 | `biblioteca_carregar` | O(n) | O(1) além da lista carregada | cada linha cabe no buffer de 256 bytes; inserção no fim O(1) (M08) |
 
 Os custos tratam n músicas de tamanho limitado e assumem alocação em tempo constante.
+
+## M11 — Integração: a aplicação de terminal
+
+A M11 não cria nenhum TAD novo. Ela reúne a biblioteca (LSE de músicas), o player (pilhas e fila, M07 a M09) e a persistência (M10) numa aplicação executável, `build/miniplayer`, controlada por **comandos digitados no terminal**. A reprodução é simulada: `selecionar` e `proximo` só mudam o estado do player e mostram a música. As interfaces e os contratos da M01 a M10 não foram alterados (confirmado pela regressão, T72).
+
+### Onde a aplicação se encaixa
+```
+main.c
+  |  miniplayer_exibir_apresentacao / criar / executar / destruir
+  v
+miniplayer.c  (sessão t_miniplayer, opaca)
+  |
+  +-- biblioteca : t_lse *      DONA das músicas (musica_destruir ao destruir a lista)
+  |       (lse.h, musica.h)
+  |
+  +-- player     : t_player *   só REFERÊNCIAS às músicas da biblioteca
+  |       (atual, histórico e avanço = pilhas; reprodução = fila; todas sobre lse.h)
+  |
+  +-- biblioteca_salvar / biblioteca_carregar   (persistencia.h)
+```
+A aplicação só usa as interfaces públicas dos módulos. A pilha e a fila continuam sendo compostas sobre a LSE (M06 e M08), o player continua sem conhecer a biblioteca nem a persistência, e quem liga as peças é o `miniplayer.c`.
+
+### Por que comandos no terminal
+O enunciado aceita menu ou roteiro de comandos. Escolhemos **comandos digitados** (como o MiniTube, do trabalho de Sistemas Operacionais), e o professor aprovou a ideia. Ela tem uma vantagem de teste: a mesma aplicação roda interativamente e também com a entrada redirecionada de um arquivo (`./build/miniplayer < roteiro.txt`), o que permite roteiros de sistema reproduzíveis (T67 a T70). O teste do professor (`test_m11.c`) verifica o fluxo pelas APIs, não pelo menu; os roteiros mostram o mesmo fluxo pela aplicação.
+
+### Estrutura do `miniplayer.c`
+- **Sessão:** `struct miniplayer { t_lse *biblioteca; t_player *player; }`, privada ao `.c`. O `miniplayer.h` expõe só `t_miniplayer`, `miniplayer_criar`, `miniplayer_destruir`, `miniplayer_comando`, `miniplayer_executar` e `miniplayer_exibir_apresentacao`.
+- **Tabela de comandos:** um vetor `comandos[]` com nome, sintaxe, descrição e a função `cmd_xxx(t_miniplayer *, const char *args)`. O interpretador acha o comando pelo nome e chama a função; o comando `ajuda` imprime a própria tabela, então a ajuda nunca fica desatualizada. Acrescentar um comando é escrever a função e uma linha na tabela.
+- **Resultado:** `MP_OK`, `MP_ERRO` (mensagem já impressa, sessão intacta) e `MP_SAIR` (só o `sair` encerra o laço).
+- **Entrada:** `ler_entrada` usa `fgets` num buffer de 256 bytes (linha de até 254 caracteres). Linha maior é rejeitada com mensagem e o resto é descartado; o CR antes do LF é removido; o fim da entrada age como `sair`.
+- **Organização do código para dois autores:** o arquivo tem seções separadas, marcadas **(João)** (biblioteca) e **(Romário)** (player e arquivos), tanto nas funções quanto na tabela. Assim cada um edita um trecho diferente e os `pull` não geram conflito.
+- **Compilação:** o `Makefile` compila `$(wildcard src/*.c)`, então um módulo novo entra sem editar o Makefile.
+
+### Fluxo de um comando
+```
+miniplayer_executar: mostra "miniplayer> " e lê uma linha (ler_entrada)
+   -> miniplayer_comando: separa o 1º token (comando) do resto (argumentos)
+        -> procura o nome em comandos[]  (desconhecido: mensagem + MP_ERRO)
+        -> cmd_xxx(app, args)            (valida, age, imprime)  -> MP_OK / MP_ERRO / MP_SAIR
+   -> só MP_SAIR encerra o laço
+```
+
+### Decisões técnicas (biblioteca)
+- **Cadastrar valida tudo antes de criar a música.** `musica_criar` copia os textos com `strcpy` e não confere o tamanho; um título com mais de 79 bytes estouraria o vetor da música. Por isso o `cadastrar` separa os quatro campos, confere o limite de 79 bytes e o formato dos números, e só depois chama `musica_criar`. O código da M01 não foi tocado.
+- **Rejeitar em vez de cortar.** Texto com mais de 79 bytes é rejeitado com mensagem (`título muito longo (80 bytes; máximo 79)`). Cortar mudaria o dado do usuário em silêncio, e a M10 já proíbe truncar: se um título cortado fosse salvo, o arquivo e a biblioteca divergiriam do que foi digitado.
+- **Mesmas regras do arquivo.** O `cadastrar` usa o formato de uma linha do arquivo da M10 (`id;título;artista;duração`) e as mesmas regras de campo, então nada que a aplicação aceita deixa de poder ser salvo.
+- **Ids duplicados.** O `cadastrar` recusa um id que já existe. Duplicatas só entram por arquivo (a M10 as permite). O `localizar` mostra **todas** as ocorrências com a posição e avisa; os comandos por id (`selecionar`, `enfileirar`) usam a **primeira** ocorrência, via `lse_buscar`. Assim o comportamento é previsível e documentado, e a posição (mostrada no `listar`) distingue as cópias.
+- **Contexto dos percursos.** `lse_percorrer` chama o callback só com a carga, então `listar` e `localizar` guardam a posição e o id procurado em variáveis `static` do arquivo. Como na M10, a solução é sequencial, não reentrante e não thread-safe, e os contextos são reiniciados a cada comando.
+
+### Decisão técnica (exclusão): não oferecida
+O enunciado torna a exclusão opcional e exige que, se existir, preserve as referências. Uma música pode estar ao mesmo tempo como atual, no histórico, no avanço e na fila (até mais de uma vez), e o player não oferece como remover uma música dessas estruturas. Para excluir com segurança seria preciso varrer as quatro e remover cada referência, o que a API do player não permite. Decidimos **não oferecer exclusão**: nenhuma música referenciada pode ser liberada, e `remover`, `excluir`, `apagar` e `deletar` dão `comando desconhecido` (T63). É uma limitação assumida, registrada no relatório.
+
+### Salvar e carregar na aplicação
+- **`salvar [arquivo]`** chama `biblioteca_salvar`, que valida tudo antes de abrir o arquivo; em erro, o arquivo antigo é preservado.
+- **`carregar [arquivo]`** troca a biblioteca preservando a sessão em qualquer falha:
+  1. `biblioteca_carregar` cria a biblioteca nova (se falhar, nada mudou);
+  2. `player_criar` cria o player novo vazio (se falhar, destrói a biblioteca nova);
+  3. destrói o **player antigo**, que ainda referencia músicas da biblioteca antiga;
+  4. destrói a **biblioteca antiga**;
+  5. adota a biblioteca e o player novos.
+- O caminho padrão é `data/biblioteca.txt` (relativo à pasta onde o programa roda). Esse arquivo é gerado pelo programa, por isso está no `.gitignore` e fora do repositório.
+- Fila, histórico e música atual não são persistidos: depois do `carregar`, o player recomeça vazio.
+
+### Destruição
+`miniplayer_destruir` destrói o **player antes da biblioteca**: o player só tem referências, e a biblioteca libera as músicas. O `main` chama `miniplayer_destruir` depois do laço, então a sessão termina com tudo liberado (ASan e Valgrind-equivalente sem vazamentos, T73).
+
+### Cenário obrigatório, passo a passo
+O enunciado pede o fluxo com as músicas A, B e C. O quadro mostra o estado do player depois de cada comando (o topo das pilhas fica à direita; a frente da fila fica à esquerda). É o que `tests/roteiro_cenario_obrigatorio.txt` executa (T67).
+| Comando | Atual | Histórico | Avanço | Fila | Saída |
+|---|---|---|---|---|---|
+| (início) | — | [] | [] | [] | |
+| `selecionar 1` | A | [] | [] | [] | `Tocando: A` |
+| `enfileirar 2` e `enfileirar 3` | A | [] | [] | [B, C] | `Enfileirada` ×2 |
+| `proximo` | B | [A] | [] | [C] | `Tocando: B` |
+| `anterior` | A | [] | [B] | [C] | `Tocando: A` |
+| `proxima` | A | [] | [B] | [C] | `Próxima: C` (só consulta) |
+| `avancar` | B | [A] | [] | [C] | `Tocando: B` |
+| `anterior` | A | [] | [B] | [C] | `Tocando: A` |
+| `proximo` | C | [A] | [] | [] | `Tocando: C` (o avanço é apagado) |
+| `avancar` | C | [A] | [] | [] | `erro: não há música para avançar` |
+| `proxima` | C | [A] | [] | [] | `Fila vazia.` |
+| `salvar` e `carregar` | — | [] | [] | [] | biblioteca A, B, C na ordem; player novo vazio |
+
+### Invariantes
+- A biblioteca possui as músicas; o player só as referencia, e toda referência do player aponta para uma música da biblioteca atual.
+- Nenhum comando remove música da biblioteca. Só o `carregar` descarta músicas, e antes dele o player que as referenciava já foi destruído.
+- Um comando que devolve `MP_ERRO` não altera a biblioteca, o player nem o arquivo existente.
+- Fila, histórico, avanço e música atual nunca são persistidos.
+- O player é sempre destruído antes da biblioteca.
+
+### Complexidade
+| Operação | Tempo | Motivo |
+|---|---|---|
+| `cadastrar` | O(n) | busca do id repetido; a inserção no fim é O(1) (M08) |
+| `listar`, `localizar`, `salvar`, `carregar` | O(n) | um percurso da biblioteca ou do arquivo |
+| `selecionar`, `enfileirar` | O(n) | busca do id (`lse_buscar`), mais O(k) do avanço no `selecionar` |
+| `proximo` | O(k + 1) | esvazia o avanço se a música mudou (M09) |
+| `proxima`, `atual`, `anterior`, `avancar` | O(1) | só mexem no topo ou na frente |
+
+n é o número de músicas e k, o número de entradas do avanço. Os custos assumem textos de tamanho limitado (79 bytes) e alocação em tempo constante.
