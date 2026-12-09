@@ -1,0 +1,6 @@
+listar
+carregar build/m11_duas_execucoes.txt
+listar
+atual
+proxima
+sair

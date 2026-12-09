@@ -1,0 +1,7 @@
+cadastrar 1;Aquarela;Toquinho;240
+cadastrar 2;Asa Branca;Luiz Gonzaga;180
+cadastrar 3;Garota de Ipanema;Tom Jobim;200
+selecionar 1
+enfileirar 2
+salvar build/m11_duas_execucoes.txt
+sair
